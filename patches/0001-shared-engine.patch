@@ -1,0 +1,1906 @@
+diff --git a/dm/games/README.md b/dm/games/README.md
+index 6a5748ff..95fbe0e4 100644
+--- a/dm/games/README.md
++++ b/dm/games/README.md
+@@ -466,6 +466,8 @@ One row per profile; the notes are each profile's `README.md`. A game marked **u
+ | `framegen_tested` | `off` (the default) / `on`: frame generation (the launcher's **Frame generation**, `DM_FRAMEGEN`, [rendering](../../docs/reference/rendering.md#frame-generation)) was checked on a real screen for this game: moving scenes without ghosts, judged on the phone on battery as well as for smoothness. Without it the row shows the caution *Not tested on this game yet: moving scenes may ghost.* under its name (`settings.tsv` `caution`, through `DM_GAME_FRAMEGEN_TESTED`, which only `settings.py` reads); the row is on every Switch 2 game either way (`console:switch2`; a Switch 1 game has none), off by default. Set it only from such a test recorded in the game's README. No game has it yet; Fire Emblem Fortune's Weave and Star Fox, which give DLSS's own motion, are the first to try (Star Fox's `present_repeat on` runs with frame generation, so the row alone tests it there) |
+ | `fps_fixed_at_start` | `off` (the default) or `on`: the game takes its frame rate once at start (a patch chooses it from the launcher's target then), so no cap (heat hold, Low Power Mode) can lower it mid-game; the launcher leaves out the Low Power Mode row for it. Catherine: Full Body: on |
+ | `tex_dirty_upload` | `on` / `off` (the default), needs `tex_flush_upload`: a registered texture whose pages the CPU writes after `nvnTextureInitialize` without any NVN flush is uploaded as well (its pages are write-protected at registration, checked on first use; `nvn_ft_written` in `hle_nvn.c`). Tears of the Kingdom fills its ASTC terrain material arrays this way; without it the cave is magenta. FINAL FANTASY TACTICS - The Ivalice Chronicles loads its UI textures straight into CPU-uncached pools, which need no flush, after creating them; without both keys its screen stays black. The Great Ace Attorney Chronicles copies every texture into a CPU-cached pool after creating it and never flushes (its `main` has no cache maintenance at all): black too. The Legend of Zelda: Ocarina of Time writes its terrain tiles' height, blend and hole maps this way, and without the keys has holes in the ground |
++| `fresh_buffer_zero` | `on` / `off` (the default): an R32F buffer texture of whole groups of 64 elements starts from zeros before the first dispatch that writes it (`nvn_mtl.m`; `DM_NVN_FRESH_BUFFER_ZERO` overrides) |
++| `preselected_user` | `on` (the default) / `off`: `off` opens no user before the game starts, as a console does when `control.nacp`'s `startup_user_account` is 0; a game that waits for its own user selection needs it (EA SPORTS FC 24, `hle_account.c`) |
+ | `tex_copy_staging` | `<main build ID>:<return address offset>`: the bytes of `nvnCommandBufferCopyBufferToTexture` calls returning there are taken when the copy is recorded, into host command memory, for a loader that reuses its staging block as soon as the call returns (`hle_nvn.c` `rec_staged_texture_upload`). Catherine: Full Body 1.0.1a. See [CPU staging recycled before a texture upload](../../docs/reference/nvn-objects.md#cpu-staging-recycled-before-a-texture-upload) |
+ | `tex_dyn_slots` | `on` / `off` (the default): a shader whose buffer-texture handle the translator could not trace to one slot gets Ryujinx's fallback arrays (`<stage>_<tb|s>_cb0_40000000`: 32 buffer textures and samplers indexed by the handle's texture / sampler ID; any other sampled texture indexes the whole pool without a key, [Texture handles from game memory index the pools](../../docs/reference/shaders.md#texture-handles-from-game-memory-index-the-pools)). With the key the replay puts slot indices in that shader's c2 texture and sampler tables (texture slot r → r, sampler slot r → r << 20) and binds slot k at element k, so the shader's own arithmetic picks the binding (`NVN_RB_TEXD` / `NVN_RB_SAMPD` in `nvn_mtl.m`). Right only where the handle comes from c2's tables: Octopath Traveler 0's 61 such vertex shaders read separate texture slots 0-10 and samplers 0-4 there and nothing else (FINAL FANTASY RESONANCE's 2,077 the texture table words 0x168-0x1c0 and sampler table words 0x568-0x590). Off, such shaders do not load. Not part of the shader chain version |
+ | `draw_barriers` | `full` (the default) / `game`: how draw passes are ordered. `full`: each waits for all earlier GPU work. `game`: by the game's own barriers (NVN asks for one before results of rendering are read), so a pass's vertex work overlaps the previous pass's fragments. Ocarina of Time's GPU time 25 → 18 ms, about 180 full barriers a frame halved. Only a barrier that orders primitives or indirect data waits for all earlier work; a fragment-only one keeps the overlap. Only vertex-stage reads of the previous pass's output without a barrier change order. `DM_NVN_BARRIER` overrides it: `DM_NVN_BARRIER=full` in a game's `env.txt` is the fallback that puts every draw pass back behind the full barrier, for a picture fault suspected of coming from the relaxed order |
+diff --git a/dm/games/game.py b/dm/games/game.py
+index 2bf45528..c7686694 100644
+--- a/dm/games/game.py
++++ b/dm/games/game.py
+@@ -334,6 +334,8 @@ def header_one(g):
+     ck_s = g.get('clock_kick', 'off')   # the GPU clock kick (hle_nvn.c clock_kick_tick; DM_CLOCK_KICK=<ms> or =0 overrides): off, or a hold of 20 to 300 ms at a present once the clock is stuck
+     if ck_s != 'off' and not (ck_s.isdigit() and 20 <= int(ck_s) <= 300): sys.exit(f'{g.id}: clock_kick must be off or 20 to 300 (ms): {ck_s}')
+     ckm = 0 if ck_s == 'off' else int(ck_s)
++    psu = g.get('preselected_user', 'on')   # off: no user is opened before the game starts, as on a console when control.nacp's startup_user_account is 0; a game that waits for its user selection needs it (EA SPORTS FC 24, hle_account.c)
++    if psu not in ('on', 'off'): sys.exit(f'{g.id}: preselected_user must be on or off: {psu}')
+     ffs = g.get('fps_fixed_at_start', 'off')   # the game takes its frame rate once at start (a patch chooses it from the target then): no cap can lower it mid-game, so the Low Power Mode row is not offered (settings.tsv)
+     if ffs not in ('on', 'off'): sys.exit(f'{g.id}: fps_fixed_at_start must be on or off: {ffs}')
+     fgt = g.get('framegen_tested', 'off')   # frame generation checked on a real screen for this game (the launcher's Frame generation row drops its caution, settings.py): on / off
+@@ -344,6 +346,8 @@ def header_one(g):
+     if tfu not in ('on', 'off'): sys.exit(f'{g.id}: tex_flush_upload must be on or off: {tfu}')
+     tdu = g.get('tex_dirty_upload', 'off')   # with tex_flush_upload: a registered texture the CPU writes after init without any flush is uploaded too (dirty pages, hle_nvn.c nvn_ft_written): on / off
+     if tdu not in ('on', 'off') or (tdu == 'on' and tfu != 'on'): sys.exit(f'{g.id}: tex_dirty_upload must be on or off, and needs tex_flush_upload on: {tdu}')
++    fbz = g.get('fresh_buffer_zero', 'off')   # an R32F buffer texture of whole groups of 64 elements starts from zeros before the first dispatch that writes it (nvn_mtl.m fresh_buffers_zero; DM_NVN_FRESH_BUFFER_ZERO overrides): on / off
++    if fbz not in ('on', 'off'): sys.exit(f'{g.id}: fresh_buffer_zero must be on or off: {fbz}')
+     tds = g.get('tex_dyn_slots', 'off')   # shaders whose texture handle the translator could not trace to one slot: slot indices in c2, the bound slots in the fallback arrays (nvn_mtl.m): on / off
+     if tds not in ('on', 'off'): sys.exit(f'{g.id}: tex_dyn_slots must be on or off: {tds}')
+     vcr = g.get('vconv_range', 'off')   # vertex attributes converted on the CPU only over the vertices each draw reads (nvn_mtl.m vc_draw_range): on / off
+@@ -457,10 +461,12 @@ def header_one(g):
+          f'#define DM_GAME_UP_BILINEAR {int(ubl == "on")}',
+          f'#define DM_GAME_CLOCK_KICK {ckm}',   # 0: no GPU clock kick
+          f'#define DM_GAME_FPS_FIXED_START {int(ffs == "on")}',
++         f'#define DM_GAME_PRESELECTED_USER {int(psu == "on")}',
+          f'#define DM_GAME_PRESENT_REPEAT {int(prp == "on")}',
+          f'#define DM_GAME_FRAMEGEN_TESTED {int(fgt == "on")}',   # read by settings.py only (Frame generation's caution)
+          f'#define DM_GAME_LIVE_SCALE_PATCH {lsp}',
+          f'#define DM_GAME_TEX_DIRTY_UPLOAD {int(tdu == "on")}',
++         f'#define DM_GAME_FRESH_BUFFER_ZERO {int(fbz == "on")}',
+          f'#define DM_GAME_TEX_DYN_SLOTS {int(tds == "on")}',
+          f'#define DM_GAME_TEX_COPY_STAGING_BUILD "{sc[1] if sc else ""}"',
+          f'#define DM_GAME_TEX_COPY_STAGING_PC {sc[2] if sc else 0}',
+diff --git a/dm/host/Makefile b/dm/host/Makefile
+index bba15958..2830620a 100644
+--- a/dm/host/Makefile
++++ b/dm/host/Makefile
+@@ -117,7 +117,7 @@ MENU_SDK := $(shell xcrun --show-sdk-path 2>/dev/null)
+ MENU_LIBS = -L$(MENU_SDK)/usr/lib/swift -framework SwiftUI -framework Combine -framework PDFKit   # PDFKit: Manual & documents' PDFs (GameDocumentsViewer.swift)
+ $(MENU_OBJ): $(MENU_SWIFT) $(MENU_H) Makefile ../mac/min_os.mk
+ 	@mkdir -p $(dir $@)
+-	xcrun swiftc -c -wmo -O -g -swift-version 6 -parse-as-library -sdk $(MENU_SDK) -target arm64-apple-macos$(MACOS_MIN) -module-name DmGameMenu -module-cache-path gen/menu/cache -import-objc-header ../mac/GameMenuMac-Bridging.h -o $@ $(MENU_SWIFT)
++	xcrun swiftc -c -wmo -O -g -swift-version 6 -parse-as-library -sdk $(MENU_SDK) -plugin-path $(shell xcode-select -p)/Platforms/MacOSX.platform/Developer/usr/lib/swift/host/plugins -target arm64-apple-macos$(MACOS_MIN) -module-name DmGameMenu -module-cache-path gen/menu/cache -import-objc-header ../mac/GameMenuMac-Bridging.h -o $@ $(MENU_SWIFT)
+ .PHONY: game_menu
+ game_menu: $(MENU_OBJ)
+ ifneq ($(filter ../%,$(filter-out ../gfx/%,$(HOST_SRC))),)
+diff --git a/dm/host/dm.h b/dm/host/dm.h
+index a17732d3..8af08e09 100644
+--- a/dm/host/dm.h
++++ b/dm/host/dm.h
+@@ -110,6 +110,8 @@ typedef struct {
+     uint32_t unity_qs_idx, unity_qs_arr, unity_qs_size, unity_qs_vsync;   // [obj + arr] + (int32)[obj + idx] * size + vsync; 0 = none
+     uint64_t fps_state_off;    // frame step state page (patch_nso.py FRAME_STEP: Tears of the Kingdom 1.4.3 and Breath of the Wild 1.9.0 main); 0 = none
+     uint64_t switch_state_off; // a switch page in its place for a main without a frame step (SWITCH_STATE_OFF: game switches and the interval floor only); 0 = none
++    uint64_t cheat_sw_off;     // the built-in cheats' words on that page (CHEAT_SW_OFF / CHEAT_SW_N, patch_nso.py ctx.cheat_switches; hle_cheats.c), an image offset; 0 = none
++    uint32_t cheat_sw_n;
+     uint32_t interval_floor;   // the interval floor's word in that page (INTERVAL_FLOOR, patch_nso.py "Interval floor"; hle_nvn.c interval_floor_tick); 0 = none
+     uint32_t step_max;         // the largest step the frame step stubs give the game (the fixups table's STEP_MAX, patch_nso.py ctx.step_max); 0 = FSTEP_MAX (upstream 1e3fd031)
+     int fstep_t120;            // the frame step stub takes its step in ticks of 1/120 s (the FRAME_STEP_120 capability: state +0x38 120, and 40 fps; upstream 5fc927d5e)
+diff --git a/dm/host/hle_account.c b/dm/host/hle_account.c
+index 30bb3bc9..cfa7e154 100644
+--- a/dm/host/hle_account.c
++++ b/dm/host/hle_account.c
+@@ -61,7 +61,13 @@ HLE_FORCE("_ZN2nn7account16ShowUserSelectorEPNS0_3UidERKNS0_21UserSelectionSetti
+ HLE_FORCE("_ZN2nn7account12PopOpenUsersEPiPNS0_10UserHandleEi", "users opened by the system: none (the game falls back to the preselected user)", void, h_acc_PopOpen, int *n, UserHandle *out, int max) { (void)out; (void)max; *n = 0; }
+ // Hand the open users to the next program of a multi-program application (Octopath Traveler 0 imports it with oe::ExecuteProgram): the host runs one program, so there is nothing to hand over
+ HLE_FORCE("_ZN2nn7account13PushOpenUsersEv", "hand the open users to the next program: the host runs only this one", void, h_acc_PushOpen, void) {}
++// Horizon answers false when the control data asks for no user at launch (startup_user_account 0). EA SPORTS FC 24 is such a game: with a user already open its sign-in request finds
++// the controller taken and sends no sign-in event, and the title screen's profile load waits for that event without end. Profile key preselected_user off gives it the console's answer
++#ifndef DM_GAME_PRESELECTED_USER
++#define DM_GAME_PRESELECTED_USER 1
++#endif
+ HLE_FORCE("_ZN2nn7account22TryOpenPreselectedUserEPNS0_10UserHandleE", "user preselected at launch; always the local user (returns bool)", unsigned, h_acc_TryOpenPre, UserHandle *h) {
++    if (!DM_GAME_PRESELECTED_USER) return 0;
+     h->v[0] = k_uid.v[0]; h->v[1] = k_uid.v[1]; h->v[2] = HANDLE_MAGIC; return 1;
+ }
+ // The aborting form (Super Mario Odyssey, SDK 7): without the hook the SDK's IPC call fails and aborts with no message. In SDK 6 the same symbol returns a Result, and Fire Emblem: Three Houses
+@@ -79,9 +85,12 @@ HLE_FORCE("_ZN2nn7account9GetUserIdEPNS0_3UidERKNS0_10UserHandleE", "gets the Ui
+     // detail::GetUserId sdk+0x1bede0, ldp x8, x1, [x0]). EA SPORTS FC 27 passes a handle it built and never filled for a second controller's player (third word 0x2)
+     out->v[0] = h->v[0]; out->v[1] = h->v[1]; return RES_OK;
+ }
++#define RES_ACC_USER_NOT_EXIST (124u | 100u << 9)                            // 2124-0100
+ // nn::account::Nickname = struct { char name[33]; }, UTF-8
+ HLE_FORCE("_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE", "user nickname; taken from DM_NICK", Result, h_acc_GetNick, char *nick, const Uid *uid) {
+-    (void)uid;
++    // Horizon knows no other user. EA SPORTS FC 24 (EA's EAUser) gives each controller a user from a handle it never filled and takes this error as "a guest": with a name for
++    // any Uid, its sign-in request returned that user as the signed-in one and the title screen waited for the user selection without end
++    if (uid && (uid->v[0] != k_uid.v[0] || uid->v[1] != k_uid.v[1])) return RES_ACC_USER_NOT_EXIST;
+     const char *e = getenv("DM_NICK");
+     memset(nick, 0, 33); acc_nick_cut(e && *e ? e : "Player", nick);
+     return RES_OK;
+diff --git a/dm/host/hle_audio.c b/dm/host/hle_audio.c
+index 8131e9b7..9b1c0be8 100644
+--- a/dm/host/hle_audio.c
++++ b/dm/host/hle_audio.c
+@@ -128,6 +128,11 @@ static void *event_notify(void *p) {
+     return NULL;
+ }
+ 
++// Diagnostic switch DM_AUDIO_CHECK=1: a block's fingerprint at append against the one when its last byte is copied out. A difference means the game wrote into a block it had already
++// handed over (heard as crackle, with no underrun). The first 20 and every 500th are logged from the next append, never from the device's callback
++static int audio_check(void) { static _Atomic int on = -1; int v = atomic_load_explicit(&on, memory_order_relaxed); if (v < 0) { const char *e = getenv("DM_AUDIO_CHECK"); v = e && *e == '1'; atomic_store(&on, v); } return v; }
++static uint64_t block_print(const aout_buf *b) { uint64_t h = 1469598103934665603ull, w; const uint8_t *p = b->ptr; for (uint64_t i = 0; i + 8 <= b->size; i += 8) { memcpy(&w, p + i, 8); h = (h ^ w) * 1099511628211ull; } return h; }
++static uint64_t g_chk[QMAX]; static _Atomic uint32_t g_chk_n, g_chk_bad;   // one output is checked at a time: the diagnostic is for games with a single AudioOut
+ // Copy PCM to the active consumer and return buffers once the host no longer needs their memory.
+ static void pull_pcm(aout *a, uint8_t *dst, uint64_t n, int stage_tail) {
+     int released = 0;
+@@ -161,6 +166,7 @@ static void pull_pcm(aout *a, uint8_t *dst, uint64_t n, int stage_tail) {
+             a->pos = b->size;
+         }
+         if (a->pos >= b->size) {
++            if (audio_check()) { atomic_fetch_add(&g_chk_n, 1); if (block_print(b) != g_chk[qh & (QMAX - 1)]) atomic_fetch_add(&g_chk_bad, 1); }
+             uint32_t rw = atomic_load_explicit(&a->rel_tail, memory_order_relaxed);
+             uint32_t rr = atomic_load_explicit(&a->rel_head, memory_order_acquire);
+             if (rw - rr == RELMAX) die("AudioOut released queue overflow");
+@@ -239,9 +245,22 @@ static unsigned queued_pcm_blocks(const aout *a) {
+     uint32_t played = atomic_load_explicit(&a->q_played, memory_order_acquire);
+     return atomic_load_explicit(&a->q_tail, memory_order_acquire) - played;
+ }
++// DM_AUDIO_CHECK's device side: what the underrun count cannot see. A jump in the callback's sample time is sound the device played without us (it skipped a cycle: an overload); late is the
++// longest time between two callbacks, work the longest time in one. Written by the device's thread, logged and cleared at an append (h_au_Append)
++static _Atomic uint32_t g_dev_jumps, g_dev_lost; static _Atomic uint64_t g_dev_late, g_dev_work; static double g_dev_next; static uint64_t g_dev_t;
++static void dev_max(_Atomic uint64_t *m, uint64_t v) { if (v > atomic_load_explicit(m, memory_order_relaxed)) atomic_store_explicit(m, v, memory_order_relaxed); }
++static void dev_check(const AudioTimeStamp *ts, UInt32 frames, uint64_t now) {
++    if (g_dev_t) dev_max(&g_dev_late, now - g_dev_t);
++    g_dev_t = now;
++    if (!ts || !(ts->mFlags & kAudioTimeStampSampleTimeValid)) return;
++    double d = ts->mSampleTime - g_dev_next;
++    if (g_dev_next > 0 && (d > 0.5 || d < -0.5)) { atomic_fetch_add_explicit(&g_dev_jumps, 1, memory_order_relaxed); if (d > 0 && d < 1e6) atomic_fetch_add_explicit(&g_dev_lost, (uint32_t)d, memory_order_relaxed); }
++    g_dev_next = ts->mSampleTime + frames;
++}
+ static OSStatus au_render(void *ctx, AudioUnitRenderActionFlags *f, const AudioTimeStamp *ts, UInt32 bus, UInt32 frames, AudioBufferList *bl) {
+-    (void)f; (void)ts; (void)bus; (void)frames;
++    (void)f; (void)bus;
+     aout *a = ctx;
++    uint64_t check_t = audio_check() ? now_ns() : 0; if (check_t) dev_check(ts, frames, check_t);
+     atomic_fetch_add_explicit(&g_render_calls, 1, memory_order_relaxed);
+     atomic_store_explicit(&a->cb_t, now_ns(), memory_order_relaxed); atomic_fetch_add_explicit(&a->cb_n, 1, memory_order_release);
+     {
+@@ -265,6 +284,7 @@ static OSStatus au_render(void *ctx, AudioUnitRenderActionFlags *f, const AudioT
+         if (a->mute) memset(bl->mBuffers[0].mData, 0, bl->mBuffers[0].mDataByteSize);
+     }
+     atomic_store_explicit(&a->in_render, 0, memory_order_release);
++    if (check_t) dev_max(&g_dev_work, now_ns() - check_t);
+     return noErr;
+ }
+ // Hold the device (its callbacks output silence) and wait out a callback that read the hold before it was set: after this no device pull runs, so another consumer (the silent sink, Stop's
+@@ -896,6 +916,12 @@ HLE_FORCE("_ZN2nn5audio20AppendAudioOutBufferEPNS0_8AudioOutEPNS0_14AudioOutBuff
+     uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_relaxed);
+     uint32_t rr = atomic_load_explicit(&a->rel_head, memory_order_acquire);   // buffers still the host's: pending, playing, or released and not taken back yet (upstream cb08cd2dd)
+     int ok = qt - rr < QMAX;
++    if (ok && audio_check() && b->ptr) {
++        g_chk[qt & (QMAX - 1)] = block_print(b); static uint32_t said, blocks; uint32_t bad = atomic_load(&g_chk_bad);
++        if (bad != said && (bad < 20 || bad - said >= 500)) { said = bad; LOG("[RED] DM_AUDIO_CHECK: %u of %u blocks changed between their append and their last sample (block %llu bytes)", bad, atomic_load(&g_chk_n), (unsigned long long)b->size); }
++        if (++blocks % 1000 == 0) LOG("DM_AUDIO_CHECK: %u blocks played, %u changed while queued (block %llu bytes); device: %u jumps in its sample time, %u frames lost so far; since the last line the longest wait between callbacks %.2f ms, the longest callback %.2f ms",
++                                      atomic_load(&g_chk_n), bad, (unsigned long long)b->size, atomic_load(&g_dev_jumps), atomic_load(&g_dev_lost), atomic_exchange(&g_dev_late, 0) / 1e6, atomic_exchange(&g_dev_work, 0) / 1e6);
++    }
+     if (ok) { a->q[qt & (QMAX - 1)] = b; atomic_store_explicit(&a->q_tail, qt + 1, memory_order_release); }
+     pthread_mutex_unlock(&a->m);
+     return ok;      // bool: false when QMAX descriptors are already in flight (pending + unreleased)
+diff --git a/dm/host/hle_cheats.c b/dm/host/hle_cheats.c
+index 5e64dd2c..7af8bbb3 100644
+--- a/dm/host/hle_cheats.c
++++ b/dm/host/hle_cheats.c
+@@ -632,6 +632,21 @@ static int changed_hit(uint64_t off, uint64_t len) {
+ //     signed code, which can never be made writable
+ // Data is written through the alias too when there is one, else directly (those pages are read + write). The checks
+ // run in a dry run too (main_write_check, before the description), so the preview says the write would stop the cheat
++// The game's built-in cheats (patch_nso.py ctx.cheat_switches: Hogwarts Legacy): u32 words on main's switch page that stubs in the signed code read, so a code cheat runs on an iPhone
++// too. A cheat file writes them by address. A write only notes the value; the pass's end stores the words (sw_commit), 0 in each one no running cheat wrote, so a cheat that is
++// turned off, or whose button is let go, puts the game's own instruction back without a restore entry
++static uint32_t g_sw_next[256], g_sw_cur[256];
++static int sw_index(uint64_t addr, uint64_t len) {   // the word a write names, -1: not one of them
++    uint64_t off = addr - ((uint64_t)(uintptr_t)g_main_mod->base + g_main_mod->cheat_sw_off);
++    return g_main_mod->cheat_sw_n && off < 4ull * g_main_mod->cheat_sw_n && off % 4 == 0 && len == 4 ? (int)(off / 4) : -1;
++}
++static void sw_commit(void) {   // under g_lock
++    if (!g_main_mod || !g_main_mod->cheat_sw_n) return;
++    _Atomic uint32_t *w = (_Atomic uint32_t *)(void *)(g_main_mod->base + g_main_mod->cheat_sw_off);
++    for (uint32_t i = 0; i < g_main_mod->cheat_sw_n && i < 256; i++)
++        if (g_sw_next[i] != g_sw_cur[i]) { atomic_store_explicit(&w[i], g_sw_next[i], memory_order_release); g_sw_cur[i] = g_sw_next[i]; }
++    memset(g_sw_next, 0, sizeof g_sw_next);
++}
+ static uint64_t main_rx_end(void) { static long pg; if (!pg) pg = getpagesize(); return (g_main_mod->text_end + pg - 1) & ~(uint64_t)(pg - 1); }
+ static int main_write_check(cheat_t *c, uint64_t addr, uint64_t len) {
+     module_t *m = g_main_mod; uint64_t off = addr - (uint64_t)(uintptr_t)m->base;
+@@ -700,7 +715,11 @@ static void value_text(const cheat_t *c, unsigned width, uint64_t v, char *out,
+ // logged as the cheat VM computes it (region base + rel + offset register), which is what the player reads in the cheat
+ // file's own terms. In a dry run the write is described (where, the value there now, the new value) instead
+ static void cheat_write(cheat_t *c, uint64_t addr, uint64_t len, uint64_t val) {
+-    where_t w;
++    where_t w; int sw = sw_index(addr, len);
++    if (sw >= 0) {
++        if (g_dry) { dry_line("built-in switch %d: %u -> %u", sw, g_sw_cur[sw], (uint32_t)val); g_dry_writes++; } else g_sw_next[sw] = (uint32_t)val;
++        return;
++    }
+     if (where_get(addr, len, &w)) { cheat_fail(c, "write", addr, "not mapped"); return; }
+     if (w.kind == WH_MODULE) {   // another module: only what the loader mapped writable (loader.c map_image). Refused: the
+                                  // code and read-only data before data_off (read + execute), the key page (read-only), and the
+@@ -1081,9 +1100,9 @@ static void note_settle(cheat_t *c) {
+ // operation or another pass runs is simply skipped (the next frame / tick applies again). The master switch stops
+ // everything; safe mode holds the masters back too; a "set" cheat turns itself off after its pass
+ static void cheats_pass(void) {
+-    if (!atomic_load(&g_active) || !atomic_load(&g_master)) return;
++    if (!atomic_load(&g_active)) return;
+     if (pthread_mutex_trylock(&g_lock)) return;
+-    if (!atomic_load(&g_master)) { pthread_mutex_unlock(&g_lock); return; }   // switched off while this pass waited for the lock
++    if (!atomic_load(&g_master)) { sw_commit(); pthread_mutex_unlock(&g_lock); return; }   // switched off while this pass waited for the lock
+     int fired = 0, ran = 0;
+     g_held = dm_cheats_keys();
+     memset(g_reg, 0, sizeof g_reg); memset(g_saved, 0, sizeof g_saved);   // the reference's once-per-pass ResetState (the loop tops: per cheat, in vm_run)
+@@ -1095,6 +1114,7 @@ static void cheats_pass(void) {
+         note_settle(c);
+         if ((c->once || c->restore_once) && half) { c->on = 0; c->restore_once = 0; fired = 1; }
+     }
++    sw_commit();
+     if (ran) g_keyold = g_held;
+     if (fired) states_save();   // the file writes themselves leave on the files queue: the presenting thread never waits for the disk
+     pthread_mutex_unlock(&g_lock);
+@@ -1831,6 +1851,7 @@ static void load_all(void) {
+     g_junk = g_junk_line = g_glued = 0; g_carried[0] = 0; g_version[0] = 0; g_meta_src[0] = 0;
+     memset(g_static, 0, sizeof g_static);   // the reference clears its static registers when it loads cheats
+     atomic_store(&g_active, 0);
++    sw_commit();   // no cheat of the old list keeps a built-in switch on
+     profile_version();
+     sources_scan();
+     char dirs[3][1024]; int nd = scan_dirs(dirs);
+diff --git a/dm/host/hle_fpslock.c b/dm/host/hle_fpslock.c
+index f6248a0c..bfba6731 100644
+--- a/dm/host/hle_fpslock.c
++++ b/dm/host/hle_fpslock.c
+@@ -62,6 +62,11 @@ static const lock_t k_locks[] = {
+     // this row the game keeps 30 fps at the right speed (the simulation at 60 and the regulator at 30: match clock as at 30). The game asks for present interval 2
+     // (BaseDisplaySettings.PresentInterval), which the profile's present_interval display ignores
+     { "a48c0de3bc353efa0e4d359bde05ef24", "FIFA frame regulator", 0xda20e38, 0x8, FPS_F64, 2, 0 },
++    // EA SPORTS FC 27 1.8c.cab1 (v262144): the same object at [main+0xda19e38]; main+0x5d4a7b0 sets its two rates (the one fmov v1.2d, #30.0; stur q1, [x9, #8] in main)
++    { "fb81983aa1cc3a2e97402497e2ca6528", "FIFA frame regulator", 0xda19e38, 0x8, FPS_F64, 2, 0 },
++    // EA SPORTS FC 24 1.53: the same regulator, an object at [main+0xb89be98]. main+0x677c720 sets its two rates; SportTimeRegulator's main+0x41ba0dc calls it with 30.0, a constant of the
++    // Switch build. The simulation rate is found through k_fb_got below
++    { "a8d4fee18023f15cc937d3a117657910", "FIFA frame regulator", 0xb89be98, 0x8, FPS_F64, 2, 0 },
+ };
+ #define NLOCKS ((int)(sizeof k_locks / sizeof k_locks[0]))
+ 
+@@ -128,7 +133,7 @@ static void dynamic_resolution_tick(void) {
+ // address into its type info (adrp / add of the record, then str into the type info just made by adrp / add), and the code that reads the settings asks the settings registry for the
+ // instance with that type info in x1 and a cache word in x2 (adrp / add each, then bl), which keeps the instance's address. The instance holds its type info at +8, which checks the cache.
+ // Both fields are written each frame they differ (the game may load its settings again), like the frame limits above
+-static struct { int n; uint8_t *base; uint64_t ti, cache[8]; int ncache; uint32_t off_rate, off_max; } fb;
++static struct { int n; uint8_t *base; uint64_t ti, cache[8], registry, reg_ptr; int ncache; uint32_t off_rate, off_max, vtable; } fb;   // vtable: where the instance does not hold its type info at +8, its vtable checks it
+ static int fb_name_at(uint8_t *base, uint64_t size, uint64_t p, const char *want) {   // p, a relocated pointer, points into the module at the string want
+     uint64_t b = (uint64_t)(uintptr_t)base; size_t n = strlen(want);
+     return p >= b && p - b + n + 1 <= size && !memcmp((const void *)(uintptr_t)p, want, n + 1);
+@@ -139,10 +144,78 @@ static int64_t fb_pair(const uint32_t *t, uint64_t i, int reg) {   // the target
+     int64_t imm = (int64_t)(((w >> 29) & 3) | (((w >> 5) & 0x7FFFF) << 2)); if (imm & (1 << 20)) imm -= 1 << 21;
+     return (int64_t)((i * 4) & ~0xfffull) + imm * 4096 + ((x >> 10) & 0xfff);
+ }
++static int fb_data_slot(const module_t *m, int64_t off, uint64_t size) {
++    return m->data_off && off > 0 && !(off & 7) && (uint64_t)off >= m->data_off && (uint64_t)off + 8 <= size;
++}
++// Older Frostbite builds (EA SPORTS FC 24 to 26; from upstream NXNative) initialize the reflection record in place and inline the registry lookup. Match the type-info value used as the hash key, then walk
++// back through the lock call to the registry load. The initialized type info's first word must point to the reflected SimulationTimeSettings record.
++static void fb_find_inline_registry(const module_t *m, uint64_t size, uint64_t rec) {
++    const uint32_t *t = (const uint32_t *)m->base;
++    uint64_t nw = m->text_end / 4, registry = 0, type_info = 0;
++    for (uint64_t i = 7; i + 6 < nw; i++) {
++        uint32_t div = t[i + 3], count_load = t[i + 2], table_load = t[i + 4];
++        if ((div & 0xffe0fc00u) != 0x9ac00800u || (count_load & 0xfffffc00u) != 0xb9410000u) continue;
++        uint32_t type = (div >> 5) & 31, count = count_load & 31, index = div & 31;
++        uint32_t obj = (count_load >> 5) & 31, table = table_load & 31;
++        if (((div >> 16) & 31) != count || (table_load & 0xffffffe0u) != (0xf9407c00u | obj << 5) ||
++            t[i + 5] != (0x9b008000u | count << 16 | type << 10 | index << 5 | index) ||
++            t[i + 6] != (0xf8607800u | index << 16 | table << 5 | index)) continue;
++        int64_t ti = fb_pair(t, i, type);
++        if (!fb_data_slot(m, ti, size) || *(const uint64_t *)(m->base + ti) != (uint64_t)(uintptr_t)(m->base + rec)) continue;
++
++        uint32_t load = t[i - 4], lock = t[i - 3] & 31;
++        if ((load & 0xfffffc1fu) != (0xf9400000u | obj) || t[i - 3] != (0x91020000u | obj << 5 | lock) ||
++            t[i - 2] != (0xaa0003e0u | lock << 16) || (t[i - 1] & 0xfc000000u) != 0x94000000u) continue;
++        uint32_t slot_reg = (load >> 5) & 31;
++        int64_t slot = fb_pair(t, i - 6, slot_reg);
++        if (slot < 0 && (t[i - 5] & 0xffc00000u) == 0xb9400000u && (t[i - 5] & 31) != slot_reg)
++            slot = fb_pair(t, i - 7, slot_reg);
++        if (!fb_data_slot(m, slot, size)) continue;
++        if (registry && (registry != (uint64_t)slot || type_info != (uint64_t)ti)) return;
++        registry = (uint64_t)slot;
++        type_info = (uint64_t)ti;
++    }
++    if (!registry) return;
++    fb.registry = registry;
++    fb.ti = type_info;
++}
++
++// The older regulator setter loads its object from a materialized global, computes a scalar step, stores the two rate doubles, then stores that step to the same object.
++static void fb_find_inline_reg(const module_t *m, uint64_t size) {
++    const uint32_t *t = (const uint32_t *)m->base;
++    uint64_t nw = m->text_end / 4, found = 0, site = 0;
++    for (uint64_t i = 5; i + 3 < nw; i++) {
++        uint32_t mov = t[i], store = t[i + 1], div = t[i - 1], reg = (store >> 5) & 31;
++        if ((mov & 0xffffffe0u) != 0x6f01f7c0u || store != (0x3c808000u | reg << 5 | (mov & 31)) ||
++            (div & 0xffe0fc00u) != 0x1e201800u || (t[i + 3] & 0xffe0ffffu) != (0xbc206800u | reg << 5 | (div & 31)) ||
++            t[i - 3] != (0xf9400000u | reg << 5 | reg)) continue;
++        int64_t slot = fb_pair(t, i - 5, reg);
++        if (!fb_data_slot(m, slot, size)) continue;
++        if (found && found != (uint64_t)slot) return;
++        found = (uint64_t)slot;
++        site = i * 4;
++    }
++    if (found) {
++        fb.reg_ptr = found;
++        LOG("main: Frostbite frame regulator at [main+%#llx]+0x8 (set at main+%#llx)", (unsigned long long)found, (unsigned long long)site);
++    }
++}
++// Builds that reach the type info and the cache word through the global offset table, with the cache checked by the caller and the lookup called with the type info alone (no x2), which
++// neither search below reads. EA SPORTS FC 24 1.53: the readers (main+0x1a31c, +0x16ee9d8, +0x17a70c8, ...) load the cache word's address from the GOT (main+0xa2cc1c8), and where it is empty
++// call main+0xd30ff8 with the type info (GOT main+0xa2cc1d0) and store the instance there. Its reflected field records are 0x18 bytes (the offset a uint16 at +0xe), not the 0x20 fb_find
++// walks, so the offsets are given here too (the constructor, main+0xd64434, sets MaxSimFps 30.0f at +0x34 and ForceSimRate 30 at +0x38). fb_tick checks the instance before it writes
++static const struct { const char *build; uint32_t ti, cache, off_rate, off_max, vtable; } k_fb_got[] = {
++    { "a8d4fee18023f15cc937d3a117657910", 0xa8b5d48, 0xa5ab200, 0x38, 0x34, 0x9d9db38 },
++};
+ static void fb_find(void) {
+     module_t *m = NULL; for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) m = &g_mod[i];
+     if (!m || !m->text_end || !m->ro_off || m->ro_off >= m->size) return;
+     static const char cls[] = "SimulationTimeSettings";
++    for (int k = 0; k < (int)(sizeof k_fb_got / sizeof *k_fb_got); k++) if (!strcmp(m->build_id, k_fb_got[k].build)) {
++        fb.base = m->base; fb.ti = k_fb_got[k].ti; fb.cache[0] = k_fb_got[k].cache; fb.ncache = 1; fb.off_rate = k_fb_got[k].off_rate; fb.off_max = k_fb_got[k].off_max; fb.vtable = k_fb_got[k].vtable; fb.n = 1;
++        LOG("main: Frostbite %s of this build: ForceSimRate +%#x, MaxSimFps +%#x, instance cache main+%#llx", cls, fb.off_rate, fb.off_max, (unsigned long long)fb.cache[0]);
++        return;
++    }
+     uint8_t *base = m->base, *ro = base + m->ro_off; uint64_t size = m->back_off ? m->back_off : m->size, b = (uint64_t)(uintptr_t)base;
+     const uint8_t *s = memmem(ro, (size_t)(size - m->ro_off), "\0SimulationTimeSettings\0", sizeof cls + 1); if (!s) return;   // not Frostbite
+     uint64_t name = (uint64_t)(uintptr_t)(s + 1), rec = 0;
+@@ -165,8 +238,7 @@ static void fb_find(void) {
+         int xt = (int)((st >> 5) & 31);
+         for (uint64_t k = i >= 6 ? i - 6 : 0; k < i; k++) { int64_t ti = fb_pair(t, k, xt); if (ti > 0) fb.ti = (uint64_t)ti; }
+     }
+-    if (!fb.ti) { LOG("[RED] main: Frostbite's %s: its type info was not found; leaving the simulation rate", cls); return; }
+-    for (uint64_t i = 8; i + 12 < nw && fb.ncache < 8; i++) {   // the readers: adrp / add x1 = type info, adrp / add x2 = cache word, near each other before a bl
++    for (uint64_t i = 8; fb.ti && i + 12 < nw && fb.ncache < 8; i++) {   // the readers: adrp / add x1 = type info, adrp / add x2 = cache word, near each other before a bl
+         if (fb_pair(t, i, 1) != (int64_t)fb.ti) continue;
+         for (uint64_t k = i - 8; k < i + 10; k++) {
+             int64_t c = fb_pair(t, k, 2); if (c <= 0 || (uint64_t)c + 8 > m->size) continue;
+@@ -175,16 +247,38 @@ static void fb_find(void) {
+             break;
+         }
+     }
+-    if (!fb.ncache) { LOG("[RED] main: Frostbite's %s: no settings lookup found; leaving the simulation rate", cls); return; }
++    if (!fb.ncache) {
++        fb_find_inline_registry(m, size, rec);
++        if (!fb.registry) { LOG("[RED] main: Frostbite's %s: no settings lookup found; leaving the simulation rate", cls); return; }
++        fb_find_inline_reg(m, size);
++        if (!fb.reg_ptr) { LOG("[RED] main: Frostbite's inlined settings lookup has no unique frame regulator; leaving the simulation rate"); return; }
++        LOG("main: Frostbite inlined settings registry at [main+%#llx]", (unsigned long long)fb.registry);
++    }
+     fb.base = base; fb.n = 1;
+     LOG("main: Frostbite %s at main+%#llx (ForceSimRate +%#x, MaxSimFps +%#x), type info main+%#llx, %d instance caches", cls, (unsigned long long)rec, fb.off_rate, fb.off_max,
+         (unsigned long long)fb.ti, fb.ncache);
+ }
++static uint64_t fb_lookup_inline(uint64_t ti) {
++    uint64_t object = 0, buckets = 0, node = 0, end = 0;
++    uint32_t count = 0;
++    if (!rd((uint64_t)(uintptr_t)(fb.base + fb.registry), &object, 8) || !object ||
++        !rd(object + 0xf8, &buckets, 8) || !buckets || !rd(object + 0x100, &count, 4) || !count || count > (1u << 20) ||
++        !rd(buckets + count * 8ull, &end, 8) || !rd(buckets + (ti % count) * 8, &node, 8)) return 0;
++    for (unsigned visited = 0; node && node != end && visited < 64; visited++) {
++        uint64_t entry[3];   // type-info key, instance, next node
++        if (!rd(node, entry, sizeof entry)) break;
++        if (entry[0] == ti) return entry[1];
++        node = entry[2];
++    }
++    return 0;
++}
+ static void fb_tick(int target, const char *src) {
+     static int nlog; uint64_t ti = (uint64_t)(uintptr_t)(fb.base + fb.ti);
+-    for (int j = 0; j < fb.ncache; j++) {
++    for (int j = 0; j < (fb.registry ? 1 : fb.ncache); j++) {
+         uint64_t inst = 0, tinfo = 0; int32_t rate; float max;
+-        if (!rd((uint64_t)(uintptr_t)(fb.base + fb.cache[j]), &inst, sizeof inst) || !inst || !rd(inst + 8, &tinfo, sizeof tinfo) || tinfo != ti) continue;   // not made yet, or another word
++        if (fb.registry) inst = fb_lookup_inline(ti);
++        else if (!rd((uint64_t)(uintptr_t)(fb.base + fb.cache[j]), &inst, sizeof inst)) continue;
++        if (!inst || !rd(inst + (fb.vtable ? 0 : 8), &tinfo, sizeof tinfo) || tinfo != (fb.vtable ? (uint64_t)(uintptr_t)(fb.base + fb.vtable) : ti)) continue;   // not made yet, or another word
+         if (!rd(inst + fb.off_rate, &rate, sizeof rate) || !rd(inst + fb.off_max, &max, sizeof max)) continue;
+         if (rate != target) { int32_t *p = (int32_t *)(uintptr_t)(inst + fb.off_rate); dm_guest_write_prepare(p, sizeof *p); __atomic_store_n(p, target, __ATOMIC_RELAXED); }
+         if (max != (float)target) { float w = (float)target, *p = (float *)(uintptr_t)(inst + fb.off_max); dm_guest_write_prepare(p, sizeof *p); __atomic_store_n((uint32_t *)p, *(uint32_t *)&w, __ATOMIC_RELAXED); }
+@@ -243,7 +337,7 @@ static void unity_vsync_tick(int target, const char *src) {
+     if (nlog < 8) { nlog++; LOG("main: Unity QualitySettings.vSyncCount (level %d) %u → %u vsyncs (%d fps; %s)", lvl, cur, want, target, src); }
+ }
+ // The running main's engine limiters, found once: by the first present (dm_fps_lock_tick) or by the graphics layer's present cap, which may ask first (dm_fps_lock_engine, from the acquire)
+-static lock_t ue[5], target_lock, unity_tfr, unity_nvn[2]; static const lock_t *rows[NLOCKS + 9]; static int nrow, nier, ue_missing; static uint8_t *base; static uint32_t display;
++static lock_t ue[5], target_lock, unity_tfr, unity_nvn[2], fb_reg_lock; static const lock_t *rows[NLOCKS + 10]; static int nrow, nier, ue_missing; static uint8_t *base; static uint32_t display;
+ static pthread_once_t g_found = PTHREAD_ONCE_INIT;
+ static void lock_find(void) {
+     for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "main")) {
+@@ -270,6 +364,10 @@ static void lock_find(void) {
+         }
+     }
+     fb_find();
++    if (fb.n && fb.reg_ptr) {   // only the older builds' regulator is found by name; FC 27's is a build row above
++        fb_reg_lock = (lock_t){ "", "Frostbite frame regulator", fb.reg_ptr, 0x8, FPS_F64, 2, 0 };
++        rows[nrow++] = &fb_reg_lock; base = fb.base;
++    }
+ }
+ // Whether the host writes fps_target into an engine limiter of this main (a row for its build, NieR's frame interval, a target frame rate found by its readers, Unreal's variables or
+ // Frostbite's simulation rate, found by name).
+@@ -280,7 +378,7 @@ int nvn_fps_high_now(void);   // hle_nvn.c
+ const char *nvn_fps_hold_why(void);   // hle_nvn.c: why the graphics layer holds a 60 fps target at 30 now (heat, Low Power Mode), or NULL
+ void dm_fps_lock_tick(void) {
+     dynamic_resolution_tick();   // separate from the FPS cap
+-    static int state = -2, nlog[NLOCKS + 7], target, chosen, high; static const char *src, *src0;
++    static int state = -2, nlog[NLOCKS + 10], target, chosen, high; static const char *src, *src0;
+     if (state == -1) return;
+     if (state == -2) {
+         state = -1; pthread_once(&g_found, lock_find);
+diff --git a/dm/host/hle_friends.c b/dm/host/hle_friends.c
+index 905e2172..92243f08 100644
+--- a/dm/host/hle_friends.c
++++ b/dm/host/hle_friends.c
+@@ -17,6 +17,13 @@ HLE_FORCE("_ZNK2nn7friends12AsyncContext9GetResultEv", "async result always fail
+ HLE_FORCE("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendEiiRKNS0_12FriendFilterE", "friend list is empty (cut)", Result, h_fr_GetFriendList, int *count, void *out, int off, int n, const void *filt) {
+     (void)out; (void)off; (void)n; (void)filt; if (count) *count = 0; return RES_FAIL;
+ }
++// The overload that lists only the friends' network service account IDs, with a Uid. Without it the SDK's own code opens friend:u, which the host does not serve, and aborts
++// (Result 0xe15 at subsdk1+0x3a5988 under GetFriendList, subsdk1+0x3a23f0): Tomb Raider: Definitive Edition (0100092021C80000) asks from main+0xcf0380 when a game is started from
++// its main menu. An empty list and success, as a console with no friends answers from its local list, so the caller needs no failure path
++HLE_FORCE("_ZN2nn7friends13GetFriendListEPiPNS_7account23NetworkServiceAccountIdERKNS2_3UidEiiRKNS0_12FriendFilterE", "friend account ID list is empty (cut)", Result, h_fr_GetFriendIds,
++          int *count, void *out, const void *uid, int off, int n, const void *filt) {
++    (void)out; (void)uid; (void)off; (void)n; (void)filt; if (count) *count = 0; return RES_OK;
++}
+ // Blocked users, SDK 4's overload without a Uid: an empty list and success. Dark Souls Remastered asks after the opening movie and turns a failure into an error for the error applet
+ // (main+0x8ff9f0). The Uid overload below reports a failure, which DRAGON QUEST XI S takes as it is
+ HLE_FORCE("_ZN2nn7friends18GetBlockedUserListEPiPNS_7account23NetworkServiceAccountIdEii", "blocked user list is empty (cut)", Result, h_fr_GetBlocked4, int *count, void *out, int off, int n) {
+diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
+index bc6fcb82..f9b85676 100644
+--- a/dm/host/hle_hid.c
++++ b/dm/host/hle_hid.c
+@@ -721,6 +721,7 @@ uint64_t dm_cheats_keys(void) {
+         uint64_t v = atomic_load(&g_pad_axes[p]); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(v, i));
+     }
+     uint64_t k = atomic_load(&g_axes); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(k, i));
++    b |= atomic_load(&g_sc_btn); k = atomic_load(&g_sc_axes); for (int i = 0; i < 4; i++) a[i] = pick(a[i], ax(k, i));   // DM_KEYS / DM_CTL too, for testing a button cheat
+     b &= 0xffffull;
+     if (a[0] < -STICK_THRESH) b |= 1u << 16;
+     if (a[1] > STICK_THRESH) b |= 1u << 17;
+diff --git a/dm/host/hle_offline.c b/dm/host/hle_offline.c
+index 43ab893e..36e83398 100644
+--- a/dm/host/hle_offline.c
++++ b/dm/host/hle_offline.c
+@@ -152,9 +152,17 @@ HLE_FORCE("_ZN2nn3nsd35GetApplicationServerEnvironmentTypeEv", "server environme
+ // ---------- friends: newer SDK overloads ----------
+ HLE_FORCE("_ZN2nn7friends12SetAllocatorEPFPvmEPFvS1_mE", "friends library allocator; no session is created, ignored", void, h_fr_SetAlloc, void *a, void *f) { (void)a; (void)f; }
+ HLE_FORCE("_ZN2nn7friends13GetFriendListEPiPNS0_6FriendERKNS_7account3UidEiiRKNS0_12FriendFilterE", "friend list is empty (cut)", Result, h_fr_List2,
+-          int *count, void *out, const void *uid, int off, int n, const void *filt) { (void)out; (void)uid; (void)off; (void)n; (void)filt; if (count) *count = 0; return RES_FAIL; }
++          int *count, void *out, const void *uid, int off, int n, const void *filt) {
++    (void)out; (void)uid; (void)off; (void)n; (void)filt; if (count) *count = 0;
++    // DM_FRIENDS_EMPTY_OK=1: success, as a console with no friends answers from its local list. Shrek 2 Remastered (01000750246F0000) aborts on the failure (main+0x50c05c → nn::diag
++    // abort with the Result, before its first frame); other games keep the failure
++    static int ok = -1; if (ok < 0) ok = getenv("DM_FRIENDS_EMPTY_OK") && atoi(getenv("DM_FRIENDS_EMPTY_OK"));
++    return ok ? RES_OK : RES_FAIL;
++}
+ HLE_FORCE("_ZN2nn7friends27CheckFriendListAvailabilityEPbRKNS_7account3UidE", "friend list unavailable (cut)", Result, h_fr_ListAvail, uint8_t *out, const void *uid) { (void)uid; *out = 0; return RES_OK; }
+ HLE_FORCE("_ZN2nn7friends25EnsureFriendListAvailableEPNS0_12AsyncContextERKNS_7account3UidE", "friend list (cut): the request fails at once", Result, h_fr_ListEnsure, void *ctx, const void *uid) { (void)ctx; (void)uid; return RES_FAIL; }
++// As EnsureFriendListAvailable. Without it the SDK's own code opens friend:u, which the host does not serve, and aborts (Result 0xe15; Shrek 2 Remastered main+0x3292d8, which takes the failure)
++HLE_FORCE("_ZN2nn7friends30EnsureBlockedUserListAvailableEPNS0_12AsyncContextERKNS_7account3UidE", "blocked user list (cut): the request fails at once", Result, h_fr_BlockEnsure, void *ctx, const void *uid) { (void)ctx; (void)uid; return RES_FAIL; }
+ HLE_FORCE("_ZN2nn7friends12AsyncContext7HasDoneEPb", "async context: always done", Result, h_fr_AcHasDone, void *self, uint8_t *done) { (void)self; *done = 1; return RES_OK; }
+ HLE_FORCE("_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_", "play history is not registered (cut)",
+           Result, h_fr_PlayHist2, const void *uid, const void *key, const void *a, const void *b) { (void)uid; (void)key; (void)a; (void)b; return RES_FAIL; }
+diff --git a/dm/host/hle_ro.c b/dm/host/hle_ro.c
+index 8f113e32..7bd41f19 100644
+--- a/dm/host/hle_ro.c
++++ b/dm/host/hle_ro.c
+@@ -74,6 +74,14 @@ HLE_FORCE("_ZN2nn2ro10LoadModuleEPNS0_6ModuleEPKvPvmi", "load an NRO rewritten o
+     // rom:/nro/EOSSDK-Switch-Shipping.nro for Epic-account cross-save (Auth, Connect, PlayerDataStorage), which the host cannot serve; the real SDK would at best fail its login and at
+     // worst wait on time-outs or contact Epic's servers. Refused, the game's EOS_Platform_Create stays a stub, it logs "[EOS] Failed to create platform" and plays offline with local
+     // saves, as before the host loaded NROs. The pack leaves such an NRO out (a "refused" row in nro.tsv); an older nro.tsv that has it is caught by the export below
++    // DM_RO_ONLINE_NRR=1 (Shrek 2 Remastered, which aborts when the SDK's LoadModule fails, main+0x50094c): the load reports success with no code loaded, so the game's EOS_ imports stay
++    // the host's stubs (EOS_Platform_Create returns no platform) and the game takes its offline path, as Hades does with the refusal
++    if (nro_refused(sha) && getenv("DM_RO_ONLINE_NRR") && atoi(getenv("DM_RO_ONLINE_NRR"))) {
++        ro_module *rm = mod;
++        if (rm) { rm->module = NULL; rm->state = 1; rm->image = image; rm->buffer = buf; }
++        LOG("ro::LoadModule: %s… (%u bytes) is an online SDK (Epic Online Services): reported loaded with no code (DM_RO_ONLINE_NRR), its imports stay stubs; the game plays offline", hx, n);
++        return 0;
++    }
+     if (nro_refused(sha)) { LOG("ro::LoadModule: refused %s… (%u bytes): an online SDK (Epic Online Services), not loaded; the game plays offline", hx, n); return RO_FAIL; }
+     pthread_mutex_lock(&g_ro_mu);
+     module_t *m = nro_find(sha);
+@@ -117,6 +125,9 @@ HLE_FORCE("_ZN2nn2ro18RegisterModuleInfoEPNS0_16RegistrationInfoEPKv", "register
+     for (uint32_t i = 0; i < cnt; i++) refused += nro_refused(r + off + 32 * i);
+     // An NRR that registers only online SDKs the host refuses (Hades and Hades II: game.nrr with the one EOS SDK hash) fails as every registration did before the host loaded NROs,
+     // so such a game takes the path it took then (it never asked for the module)
++    // Shrek 2 Remastered (01000750246F0000) aborts on that failure (Result 22:1 at main+0x500924, before its first frame): DM_RO_ONLINE_NRR=1 registers such an NRR, and the SDK itself is
++    // still refused at LoadModule (nro_refused above)
++    if (cnt && refused == cnt && getenv("DM_RO_ONLINE_NRR") && atoi(getenv("DM_RO_ONLINE_NRR"))) { LOG("ro::RegisterModuleInfo: NRR that registers only online SDKs (%u hashes) registered (DM_RO_ONLINE_NRR); the SDK is still not loaded", cnt); return 0; }
+     if (cnt && refused == cnt) { LOG("ro::RegisterModuleInfo: refused an NRR that registers only online SDKs (%u hashes), as before NROs were loaded; the game plays offline", cnt); return RO_FAIL; }
+     static int n; if (n++ < 20) LOG("ro::RegisterModuleInfo: NRR with %u hashes", cnt);
+     (void)info;
+diff --git a/dm/host/loader.c b/dm/host/loader.c
+index 85106cf0..b09f154f 100644
+--- a/dm/host/loader.c
++++ b/dm/host/loader.c
+@@ -418,6 +418,8 @@ static void read_layout(module_t *m, const char *dir) {
+         else if (!strcmp(key, "DATA_OFF")) m->data_off = v;
+         else if (!strcmp(key, "FPS_STATE_OFF")) m->fps_state_off = v;
+         else if (!strcmp(key, "SWITCH_STATE_OFF")) m->switch_state_off = v;   // a switch page: game switches and the interval floor of a main without a frame step (patch_nso.py SW_WANT)
++        else if (!strcmp(key, "CHEAT_SW_OFF")) m->cheat_sw_off = v;
++        else if (!strcmp(key, "CHEAT_SW_N")) m->cheat_sw_n = (uint32_t)v;
+         else if (!strcmp(key, "INTERVAL_FLOOR")) m->interval_floor = (uint32_t)v;   // the interval floor's word in the state or switch page (patch_nso.py "Interval floor"; hle_nvn.c)
+         else if (!strcmp(key, "RENDER_SCALE")) m->render_scale_max = (uint32_t)v;
+         else if (!strcmp(key, "STEP_MAX")) m->step_max = (uint32_t)v;
+@@ -479,6 +481,10 @@ static void read_layout(module_t *m, const char *dir) {
+     if ((m->back_off || m->back_len) && (m->patch_off >= 0 || !m->back_len || m->back_off % 0x4000 || m->back_len % 0x4000 || m->back_off < m->key_page_off + m->key_page_size
+                                          || m->back_off + m->back_len != m->image_size))
+         die("%s: back patch area, but BACK_OFF / BACK_LEN missing or wrong", path);
++    // map_image seals [0, text_end rounded up to 16 KB) read + execute (and gen_embed.py puts it in __TEXT on iOS): data below that would be read-only and SIGBUS in relocate()
++    // (EA SPORTS FC 24's Engine.BuildInfo.nro). patch_nso.py moves data up (mod_layout.py); stop here on a copy rewritten before that
++    if (m->data_off < ((m->text_end + 0x3FFF) & ~0x3FFFull))
++        die("%s: data at %#llx shares a 16 KB page with code (text ends at %#llx): rewrite the module again with dm/tools/patch_nso.py", m->name, (unsigned long long)m->data_off, (unsigned long long)m->text_end);
+ }
+ 
+ // Frame step state (the page after the key page, read-write; layout in patch_nso.py FRAME_STEP): the rewriter's stubs step the game by the host's whole vsyncs capped at this
+@@ -646,6 +652,7 @@ void dm_fps_state_apply(void) {
+ static void install_switch_page(module_t *m) {
+     if (m->switch_state_off + 0x100 > m->size || m->switch_state_off < m->key_page_off + m->key_page_size) die("%s: switch page out of range", m->name);
+     for (int k = 0; k < m->n_state_env; k++) if (m->switch_state_off + m->state_env[k].off + 4 > m->size) die("%s: game switch %s past the switch page", m->name, m->state_env[k].name);
++    if (m->cheat_sw_n && (m->cheat_sw_off < m->switch_state_off || m->cheat_sw_n > 256 || m->cheat_sw_off + 4ull * m->cheat_sw_n > m->size)) die("%s: built-in cheat switches outside the switch page", m->name);
+     g_env_page = m->base + m->switch_state_off; g_fps_mod = m->name; g_env_mod = m; state_env_apply(ENV_INSTALL);
+ }
+ static void install_interval_floor(module_t *m, uint64_t page_off) {
+@@ -700,6 +707,15 @@ static unsigned relr_apply(module_t *m, uint64_t relr, uint64_t relrsz, uint64_t
+     return n;
+ }
+ 
++// Names a module binds to its own definition even when an earlier module exports the same one: libopus's internals, which the SDK leaves without its nncodecLibopus_ prefix. A game whose main
++// carries another libopus exports them too, with other layouts or number formats. Bound in load order, sdk's software decoder, which stands in for the console's hardware one (hle_codec.c),
++// read main's. EA SPORTS FC 24 (a newer libopus, silk_NLSF_CB_WB 0x48 bytes against 0x40): every voice in Opus's SILK and hybrid modes mirrored in frequency, a loud hiss, reproduced bit for
++// bit by running sdk's decoder with main's tables. Hogwarts Legacy (Unreal's floating-point libopus, eMeans 25 floats against 25 bytes): dialogue quiet and muffled. The console binds them
++// the same way but never runs that code: hwopus decodes there
++static int keeps_own_def(const char *name) {
++    return !strncmp(name, "silk_", 5) || !strcmp(name, "eMeans") || !strcmp(name, "tf_select_table") || !strcmp(name, "_celt_autocorr") || !strcmp(name, "_celt_lpc");
++}
++
+ // The address a symbol relocation of module m binds to, as Horizon's rtld would with the modules loaded now (forced take-over, then the loaded modules in load order, then HLE / stub).
+ // *other: the module's own definition was taken over by an earlier module's; *weak0: an undefined weak symbol nothing defines, bound to 0
+ static uint64_t bind_sym(module_t *m, const Elf64_Sym *s, int *other, int *weak0) {
+@@ -710,7 +726,7 @@ static uint64_t bind_sym(module_t *m, const Elf64_Sym *s, int *other, int *weak0
+     // so blocks from main's new were freed by sdk's libc++ string code into the SDK heap, and CentralHeap::Free reported NotNMallocPtr
+     if (!v && s->st_shndx) {
+         uint64_t self = (uint64_t)m->base + s->st_value;
+-        v = ELF64_ST_BIND(s->st_info) == STB_LOCAL || ELF64_ST_VISIBILITY(s->st_other) != STV_DEFAULT ? self : resolve_sym(m, m->strtab + s->st_name);
++        v = ELF64_ST_BIND(s->st_info) == STB_LOCAL || ELF64_ST_VISIBILITY(s->st_other) != STV_DEFAULT || keeps_own_def(m->strtab + s->st_name) ? self : resolve_sym(m, m->strtab + s->st_name);
+         if (!v) v = self;
+         *other = v != self;
+     }
+diff --git a/dm/host/tests/t_account.c b/dm/host/tests/t_account.c
+index 22b8cc94..6829be81 100644
+--- a/dm/host/tests/t_account.c
++++ b/dm/host/tests/t_account.c
+@@ -13,7 +13,9 @@ void dm_applet_leave(void) {}
+ 
+ int main(void) {
+     UserHandle h; Uid out;
+-    assert(h_acc_TryOpenPre(&h));
++    // Profile key preselected_user: off opens no user (EA SPORTS FC 24), and the test goes on with one the game opens itself
++    if (DM_GAME_PRESELECTED_USER) assert(h_acc_TryOpenPre(&h));
++    else { assert(!h_acc_TryOpenPre(&h)); assert(h_acc_OpenUser(&h, &k_uid) == RES_OK); }
+     assert(h_acc_GetUserId(&out, &h) == RES_OK);
+     assert(!memcmp(&out, &k_uid, sizeof out));
+     assert(h_acc_EnsureNsa(&h) == 0x27c);   // ResultCancelledByUser for an open local account (upstream e7dc2d9af)
+@@ -61,6 +63,9 @@ int main(void) {
+     // DM_NICK reaches GetNickname, cut whole
+     setenv("DM_NICK", "Zelda", 1); char nick[33]; assert(h_acc_GetNick(nick, &u) == RES_OK && !strcmp(nick, "Zelda"));
+     setenv("DM_NICK", "", 1); assert(h_acc_GetNick(nick, &u) == RES_OK && !strcmp(nick, "Player"));
++    // No name for a user the host does not have: the empty Uid, or a handle the game never filled (EA SPORTS FC 24 takes the error as "a guest")
++    const Uid none = {{0, 0}}, junk = {{0x7b8c15f000, 0x10d306c24}};
++    assert(h_acc_GetNick(nick, &none) == RES_ACC_USER_NOT_EXIST && h_acc_GetNick(nick, &junk) == RES_ACC_USER_NOT_EXIST);
+     puts("t_account: OK");
+     return 0;
+ }
+diff --git a/dm/host/tests/t_cheats.c b/dm/host/tests/t_cheats.c
+index 50a5f7ae..5b3670ae 100644
+--- a/dm/host/tests/t_cheats.c
++++ b/dm/host/tests/t_cheats.c
+@@ -687,6 +687,20 @@ int main(void) {
+     load_all();
+     CHECK(strstr(dm_cheats_report(), "1 cheats over 0x100 words") != NULL, "the report names a cheat over Atmosphère's 0x100 words");
+ 
++    // ---- built-in cheats (patch_nso.py ctx.cheat_switches): words past the key page that only these writes reach, cleared by the pass after a cheat stops writing them ----
++    { module_t keep = *m; m->key_page_off = 0x8000; m->cheat_sw_off = 0xC100; m->cheat_sw_n = 3; held = 0;
++      fresh("builtin", "[A]\n04000000 0000C100 00000001\n[B (hold)]\n80000002\n04000000 0000C104 00000001\n20000000\n[Past]\n04000000 0000C10C 00000001\n"); load_all();
++      uint8_t *alias = g_alias; g_alias = NULL;   // as on the iPhone: no writable copy of the code
++      on_and_pass(at("A", 0)); CHECK(rd32(0xC100) == 1 && !rd32(0xC104) && !g_cheat[at("A", 0)].dead, "a built-in cheat's word is set without a writable alias");
++      on_and_pass(at("B (hold)", 0)); CHECK(rd32(0xC100) == 1 && !rd32(0xC104), "a built-in cheat on a button waits for it");
++      held = 2; cheats_pass(); CHECK(rd32(0xC104) == 1, "and runs while it is held"); held = 0; cheats_pass(); CHECK(!rd32(0xC104) && rd32(0xC100) == 1, "letting go clears its word only");
++      char line[256]; dm_cheat_preview(at("A", 0), line, sizeof line); CHECK(strstr(line, "built-in switch 0") && rd32(0xC100) == 1, "the dry run names the switch and changes nothing");
++      dm_cheats_master_set(0); cheats_pass(); CHECK(!rd32(0xC100), "the master switch clears them all"); dm_cheats_master_set(1); cheats_pass(); CHECK(rd32(0xC100) == 1, "and brings them back");
++      dm_cheat_toggle(at("A", 0)); cheats_pass(); CHECK(!rd32(0xC100), "turning a built-in cheat off clears its word: the game's own instruction runs again");
++      on_and_pass(at("Past", 0)); CHECK(!rd32(0xC10C) && g_cheat[at("Past", 0)].dead, "a word past the declared ones stays refused");
++      on_and_pass(at("A", 0)); rm("1111111111111111.txt"); load_all(); CHECK(!rd32(0xC100), "a reload without the file clears them"); g_alias = alias; *m = keep;
++      fresh("afterbuiltin", "[Idle]\n20000000\n"); load_all(); }   // the idle thread below needs a file with a cheat in it
++
+     // ---- last, since the idle thread's passes would mix with the test's own: a pause (no present for more than 250 ms) still gets its passes at ~60 Hz ----
+     for (int k = 0; k < 300000; k++) (void)now_ns();   // the test's clock 300 ms on, with no present
+     { unsigned k0 = atomic_load(&key_reads); real_sleep_ms(600); unsigned n = atomic_load(&key_reads) - k0;
+diff --git a/dm/host/tests/t_symbols.c b/dm/host/tests/t_symbols.c
+index 406a16ff..a457aeb7 100644
+--- a/dm/host/tests/t_symbols.c
++++ b/dm/host/tests/t_symbols.c
+@@ -135,6 +135,28 @@ static void check_language_bindings(void) {
+     force_sec = forces; force_sec_n = 3;
+ }
+ 
++// Two modules export the same names: the earlier one's definition wins (operator new), but libopus's SILK tables stay each module's own, as their layouts differ by version
++// (EA SPORTS FC 24: sdk's decoder read main's tables and its voices hissed)
++static void check_own_definitions(void) {
++    static uint8_t a[0x100], b[0x100]; static const char names[] = "\0silk_NLSF_CB_WB\0_Znwm\0opus_custom";
++    static Elf64_Sym sa[3], sb[4]; static module_t first, second; static module_t *loaded[2];
++    sa[1] = (Elf64_Sym){.st_name = 1, .st_shndx = 1, .st_value = 0x10}; sa[2] = (Elf64_Sym){.st_name = 17, .st_shndx = 1, .st_value = 0x20};
++    sb[1] = (Elf64_Sym){.st_name = 1, .st_info = STB_GLOBAL << 4, .st_shndx = 1, .st_value = 0x40}; sb[2] = (Elf64_Sym){.st_name = 17, .st_info = STB_GLOBAL << 4, .st_shndx = 1, .st_value = 0x50};
++    sb[3] = (Elf64_Sym){.st_name = 1, .st_info = STB_GLOBAL << 4};   // the same name where the module only imports it
++    first.base = a; first.symtab = sa; first.strtab = names; first.nsym = 3; build_symhash(&first);
++    second.base = b; second.symtab = sb; second.strtab = names; second.nsym = 3; build_symhash(&second);
++    loaded[0] = &first; loaded[1] = &second; g_loaded = loaded; g_nloaded = 2;
++    int other, weak0;
++    assert(bind_sym(&second, &sb[1], &other, &weak0) == (uint64_t)(b + 0x40) && !other && !weak0);
++    assert(bind_sym(&second, &sb[2], &other, &weak0) == (uint64_t)(a + 0x20) && other);
++    assert(bind_sym(&second, &sb[3], &other, &weak0) == (uint64_t)(a + 0x10));
++    assert(bind_sym(&first, &sa[1], &other, &weak0) == (uint64_t)(a + 0x10) && !other);
++    static const char *const own[] = {"silk_NLSF_CB_WB", "eMeans", "tf_select_table", "_celt_autocorr", "_celt_lpc"}, *const shared[] = {"eMeans2", "_celt_lpc_x", "celt_silk_"};
++    for (size_t i = 0; i < sizeof own / sizeof *own; i++) assert(keeps_own_def(own[i]));
++    for (size_t i = 0; i < sizeof shared / sizeof *shared; i++) assert(!keeps_own_def(shared[i]));
++    g_loaded = NULL; g_nloaded = 0; reset_sections();
++}
++
+ static void check_sdk_modules(void) {
+     uint8_t ro[64] = {0};
+     strcpy((char *)ro + 16, "NintendoSDK_nnSdk-13_3_5");
+@@ -327,11 +349,13 @@ int main(void) {
+     g_loaded = NULL; g_nloaded = 0; force_sec = forces; force_sec_n = 3;
+     reset_sections();
+     check_language_bindings();
++    check_own_definitions();
+     check_sdk_modules();
+     check_swkbd_workbuf_offset();
+     puts("swkbd work-buffer locator: decodes SDK 1/3-5/6-16/18+/future offsets and fails closed on mismatch/ambiguity/bounds: OK");
+     puts("Language list and count: verified SDK exports and paired host fallback: OK");
+     puts("Guest aliases: bound to the loaded definition over the module's own, orphan left as bound, alias to a taken-over name rejected: OK");
++    puts("Own definitions: libopus's silk_*, eMeans and CELT internals stay each module's own, other shared names bind to the earlier module: OK");
+     puts("Symbol indexes: collisions, duplicate precedence/rejection, misses, wrappers, 4096 reusable stubs and the OpenGL / Vulkan stop: OK");
+     return 0;
+ }
+diff --git a/dm/ios/tools/build_ipa.sh b/dm/ios/tools/build_ipa.sh
+index 39fcd238..896a4ff2 100755
+--- a/dm/ios/tools/build_ipa.sh
++++ b/dm/ios/tools/build_ipa.sh
+@@ -36,6 +36,11 @@
+ #   its tables and launcher settings in dm/p<N>/, its RomFS and offline HTML pages in p<N>/, its shader libraries in msl/p<N>/, and the host is built over a table of their profiles
+ #   (game.py header_multi, the first program's profile lists them); main.m picks the program the last oe::ExecuteProgram recorded (Documents/program.bin). With --prepare-xcode the project's build phase copies them so (stage_resources.sh)
+ set -u
++# An IPA build generates into dm/ios/Gen, shared by every game (rm -rf Gen below): two at once wipe each other's files (2026-12-17: Subnautica's fonts went missing
++# while Prince of Persia built; Super Mario Maker 2 and Silksong overlapped). Builds without --prepare-xcode therefore take turns on a lock file
++if [ "${1:-}" != --prepare-xcode ] && [ -z "${DM_IOS_GEN_LOCKED:-}" ]; then
++  export DM_IOS_GEN_LOCKED=1; exec /usr/bin/lockf "${TMPDIR:-/tmp}/nx18-dm-ios-gen.lock" "$0" "$@"
++fi
+ cd "$(dirname "$0")/.." || exit 1
+ IOS_SOURCE=$PWD; IOS=$PWD; DM=$(cd .. && pwd)
+ t() { echo "[$(date +%T)] $*"; }; die() { t "FAIL: $*"; exit 1; }
+diff --git a/dm/tools/cheat_sites.py b/dm/tools/cheat_sites.py
+new file mode 100644
+index 00000000..06e9c891
+--- /dev/null
++++ b/dm/tools/cheat_sites.py
+@@ -0,0 +1,83 @@
++# A cheat list's changes to a game's code as switches in that code. An iPhone cannot write into an app's signed code, so each instruction a cheat replaces becomes a branch to a stub
++# that reads the cheat's word on the switch page (ctx.cheat_switches, patch_nso.py): 0 runs the game's own instruction, anything else the cheat's. The game's cheat file writes 1 to
++# the words and the host clears them again when a cheat is off or its button is let go, so nothing has to be restored and nothing changes unless the player turns a cheat on.
++# A game's patches.py: STUBS = {build: cheat_sites.stubs(Path(__file__).with_name('cheats_<version>.tsv'), page)}. The table's rows: address, the game's word, switch number,
++# cheat, code; '#' starts a comment. The code is one word or several, separated by spaces: hex = an instruction as it is, b:/bl: = a branch to that address, adrp:N: = adrp xN.
++# It runs with the game's registers; code that starts with '-' still has x16 / x17 saved and may use them, 'pop' gives them back (it must, before it ends). It then goes on after the
++# replaced instruction unless its last word is ret or b:. Of several cheats at one place the first row that is on runs. No stub changes the flags or any register by itself
++import struct
++from nso_asm import ADRP, B, BL, CBNZW, LDP_POST, STP_PRE
++
++FIRST = 0x400                          # the first switch's word on the page: past the frame step's words and the games' own switches
++POP = LDP_POST(16, 17, 31, 16)
++RET = 0xd65f03c0
++
++
++def sext(v, bits): return v - (1 << bits) if v >> (bits - 1) else v
++
++
++def moved(w, frm):   # the game's word at frm as code that does the same anywhere: (length, at -> words)
++    if w & 0x7c000000 == 0x14000000:                                                     # b, bl
++        to = frm + 4 * sext(w & 0x3ffffff, 26); return 1, lambda at: [(BL if w >> 31 else B)(at, to)]
++    if w & 0xff000010 == 0x54000000 or w & 0x7e000000 == 0x34000000:                     # b.cond, cbz / cbnz: taken: +8, else over the branch
++        to = frm + 4 * sext(w >> 5 & 0x7ffff, 19); near = w & ~(0x7ffff << 5) | 2 << 5
++        return 3, lambda at: [near, B(at + 4, at + 12), B(at + 8, to)]
++    if w & 0x7e000000 == 0x36000000:                                                     # tbz / tbnz
++        to = frm + 4 * sext(w >> 5 & 0x3fff, 14); near = w & ~(0x3fff << 5) | 2 << 5
++        return 3, lambda at: [near, B(at + 4, at + 12), B(at + 8, to)]
++    if w & 0x9f000000 == 0x90000000:                                                     # adrp
++        to = (frm & ~0xfff) + (sext((w >> 5 & 0x7ffff) << 2 | w >> 29 & 3, 21) << 12); return 1, lambda at: [ADRP(w & 31, at, to)]
++    assert w & 0x9f000000 != 0x10000000 and w & 0x3b000000 != 0x18000000, f'cheat site {frm:#x}: {w:08x} reads by its own address'
++    return 1, lambda at: [w]
++
++
++def body(code, site):   # a row's code: (length, at -> words)
++    t = code.split(); raw = t[0] == '-'; t = t[1:] if raw else t
++    assert not raw or 'pop' in t, f'cheat site {site:#x}: x16 and x17 stay changed'
++    ends = t and (t[-1].startswith('b:') or t[-1].lower() == f'{RET:08x}')
++    def gen(at):
++        out = [] if raw else [POP]
++        for x in t:
++            here, k = at + 4 * len(out), x.split(':')
++            out.append(POP if x == 'pop' else B(here, int(k[1], 16)) if k[0] == 'b' else BL(here, int(k[1], 16)) if k[0] == 'bl' else ADRP(int(k[1]), here, int(k[2], 16)) if k[0] == 'adrp'
++                       else int(x, 16))
++        if not ends: out.append(B(at + 4 * len(out), site + 4))
++        return out
++    return (not raw) + len(t) + (not ends), gen
++
++
++def table(path):
++    sites, count = {}, 0
++    for line in open(path, encoding='utf-8'):
++        if not line.strip() or line[0] == '#': continue
++        at, orig, slot, name, code = line.rstrip('\n').split('\t')
++        at, orig, slot = int(at, 16), int(orig, 16), int(slot); count = max(count, slot + 1)
++        s = sites.setdefault(at, (orig, [])); assert s[0] == orig, f'cheat site {at:#x}: two original words'
++        s[1].append((slot, name, code))
++    return sites, count
++
++
++def build(ctx, sites, count, page):
++    for at, (orig, rows) in sorted(sites.items()):
++        ctx.site(at, struct.pack('<I', orig).hex())
++        start = ctx.here(); n, own = moved(orig, at); default = start + 4 * (2 + 2 * len(rows)); pos = default + 4 * (1 + n + 1); out = []
++        for slot, name, code in rows:
++            size, gen = body(code, at); w = gen(pos); assert len(w) == size; out.append((pos, w)); pos += 4 * size
++        ctx.emit(STP_PRE(16, 17, 31, -16)); ctx.emit(ADRP(16, ctx.here(), ctx.state))
++        for (slot, name, code), (to, _) in zip(rows, out):
++            ctx.emit(0xb9400211 | (FIRST // 4 + slot) << 10)             # ldr w17,[x16,#the switch]
++            ctx.emit(CBNZW(17, ctx.here(), to))
++        assert ctx.here() == default
++        for w in (POP, *own(default + 4)): ctx.emit(w)
++        ctx.emit(B(ctx.here(), at + 4))
++        for to, words in out:
++            assert ctx.here() == to
++            for w in words: ctx.emit(w)
++        ctx.put(at, [B(at, start)], f'cheat switch: {", ".join(r[1] for r in rows)} (off: the game\'s own instruction)')
++    ctx.cheat_switches(FIRST, count, page)
++
++
++def stubs(path, page, frame_step=False):   # the STUBS function of a build: page = its switch page, the address the cheat file writes to; frame_step: the build has a FRAME_STEP,
++    def cheats(ctx): build(ctx, *table(path), page)   # whose state page holds the switches already (Age of Calamity)
++    if not frame_step: cheats.switches = True    # a main without a frame step gets a switch page for them (patch_nso.py SW_WANT)
++    return cheats
+diff --git a/dm/tools/docs_patches.py b/dm/tools/docs_patches.py
+index 7b557139..b6a7a5f1 100644
+--- a/dm/tools/docs_patches.py
++++ b/dm/tools/docs_patches.py
+@@ -82,6 +82,8 @@ HOST_BINDING = [
+      'why': "the studio's engine, which its other games ship", 'blocked': 'one game on that engine here'}),
+     ('k_locks', 'FIFA', '', {'what': "Frostbite's frame regulator at a fixed pointer", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
+      'why': "engine code other Frostbite games ship (the simulation's own rate is already set by name)", 'blocked': 'one Frostbite game here'}),
++    ('k_fb_got', '', 'a8d4fee18023f15cc937d3a117657910', {'what': "Frostbite's simulation settings at fixed addresses (an older inlined form of the reader)", 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',
++     'why': 'engine code other Frostbite games of that year ship: the search by name does not read this form', 'blocked': 'one build with this form here'}),
+     ('k_ue', '', 'feae83dc9e9fb34c77d0a62f1fa9ae9f', {'what': "UE3's GMalloc setup skipped, the host allocator in (hle_uemalloc.c)", 'now': 'build', 'goal': 'game', 'purpose': 'address space',
+      'why': "UE3 inlines the allocator's constructor into the GMalloc setup and has its own vtable layout (25 slots, 32-bit sizes), so the Unreal 4/5 discovery does not apply"}),
+     ('k_nier_dr', '', '', {'what': "NieR's frame interval and dynamic-resolution floor at fixed addresses", 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
+@@ -189,6 +191,9 @@ SWITCH_BINDING = [
+      'why': 'unified memory semantics; off by default because a flushed range could cover an image a shader writes: tracking GPU writes would make it safe for every game'}),
+     ('tex_dirty_upload', '', {'what': 'CPU-written textures uploaded without a flush', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
+      'why': 'as tex_flush_upload, for pools the CPU writes without a flush'}),
++    ('fresh_buffer_zero', '', {'what': 'new float buffer textures zeroed before the first dispatch that writes them', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
++     'why': "the host should give a buffer whose old content the GPU replaced on the console something harmless; per game because a game could fill part of such a buffer from the CPU and let a shader write the rest",
++     'blocked': 'regress.py on other Unreal games with GPU particles first'}),
+     ('tex_dyn_slots', '', {'what': "buffer-texture handles indexed through c2's tables", 'now': 'game', 'goal': 'host', 'purpose': 'shaders',
+      'why': "right only where the handle comes from c2's tables: the translator could prove that per shader"}),
+     ('feedback_snap', '', {'what': 'draws that sample their own colour attachment read a snapshot', 'now': 'game', 'goal': 'host', 'purpose': 'rendering',
+@@ -216,6 +221,8 @@ SWITCH_BINDING = [
+      'why': "the rewriter finds the allocator in any build (snowdrop_pools.py); the sizes are measured against each game's regions, and the cause, an iPhone's address space, is a platform limit"}),
+     ('present_interval_choice', '', {'what': 'the launcher offers Frame rate 30 / 60 (DM_PRESENT_INTERVAL game / display)', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',
+      'why': "offered only for a game whose logic runs on its own clock, checked at both rates"}),   # before present_interval: classify matches a key by its start
++    ('preselected_user', '', {'what': 'no user opened before the game starts', 'now': 'game', 'goal': 'host', 'purpose': 'runtime',
++     'why': "the control data's startup_user_account says it; the packed app has no control data to read"}),
+     ('present_interval', '', {'what': 'one frame per display tick', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate', 'why': 'right only for games whose logic does not count frames'}),
+     ('fps_hold_backoff', '', {'what': "a short burst on the CPU side at hold 1 paid back without a step up", 'now': 'game', 'goal': 'host', 'purpose': 'frame rate',
+      'why': 'what any game under the frame step whose bursts are on the CPU side should get: the GPU-bound back-off is unchanged; per game (Ocarina of Time) in X1.0 only for the frozen release',
+@@ -294,7 +301,7 @@ def frame_step_sites(fn, base=0, others=(), found=None):   # (offset, reason) of
+     def emit(w): pos[0] += 4
+     at = {label: OTHER_BASE + i * 0x1000000 for i, label in enumerate(others)}
+     ctx = types.SimpleNamespace(here=lambda: pos[0], emit=emit, site=lambda off, orig: None, put=lambda off, words, why: puts.append((off, why)), state=0x9000000, render_scale=0, step_max=0, base=base,
+-                                others=at, found=found, capabilities=set(), address=lambda off: 0)
++                                others=at, found=found, capabilities=set(), address=lambda off: 0, cheat_switches=lambda off, n, page: None)
+     fn(ctx)
+     in_others = {label: sorted((off - a, why) for off, why in puts if a <= off < a + 0x1000000) for label, a in at.items()}
+     return sorted((off, why) for off, why in puts if off < OTHER_BASE), ctx.render_scale, in_others, sorted(ctx.capabilities)
+diff --git a/dm/tools/mod_layout.py b/dm/tools/mod_layout.py
+new file mode 100644
+index 00000000..dc4c051f
+--- /dev/null
++++ b/dm/tools/mod_layout.py
+@@ -0,0 +1,258 @@
++#!/usr/bin/env python3
++"""Give a Switch module's writable data a 16 KB page of its own: move data and bss up by whole 4 KB pages so data starts at or past the end of text rounded up to 16 KB.
++Usage: mod_layout.py <in.nso|in.nro> [out.nro]   (prints what it moves; writes out.nro only for an NRO)
++
++Why: Horizon maps modules at 4 KB, the Mac and iOS hosts at 16 KB. loader.c seals [0, text_end rounded up to 16 KB) read + execute (and gen_embed.py puts the same range in __TEXT),
++so a module whose data starts below that boundary has read-only data: the first R_AARCH64_RELATIVE into it stops the game with SIGBUS in relocate()
++(FINAL FANTASY VIII Remastered: Math.nro is text 0x1000, ro 0x1000, data 0x1000; Platform.nro text 0x1000, ro 0x2000, data 0x1000). Keep ro in place to preserve the
++linker's relative references between text and ro, including signed jump-table entries. References crossing into or out of the moved part change by D:
++  - the NRO header (when NRO0: module size, ro size and data offset), the MOD0 offset at +4, and MOD0's offsets whose target and MOD0 lie on different sides
++  - the dynamic section's address tags, symbol values (excluding STT_TLS), RELA / JMPREL offsets and RELATIVE (and symbol-less ABS64) addends, DT_RELR offsets and slot addends
++  - in text: adrp (D is whole 4 KB pages, so the low 12 bits an add / ldr supplies stay right), adr and literal loads whose target is in the moved part
++  - .eh_frame_hdr's table, .eh_frame's pc-relative / data-relative pointers, and any LSDA explicit lpstart pointer
++patch_nso.py calls relayout_module() on every NSO and NRO right after nso.load(), leaving on-disk files and nro.tsv untouched."""
++import os, struct, sys
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import nso, nso_code
++
++PAGE, HOST_PAGE = 0x1000, 0x4000
++PTR_TAGS = {3, 4, 5, 6, 7, 12, 13, 17, 23, 25, 26, 32, 36, 0x6ffffef5, 0x6ffffff0, 0x6ffffffc, 0x6ffffffe}   # PLTGOT HASH STRTAB SYMTAB RELA INIT FINI REL JMPREL INIT/FINI/PREINIT_ARRAY RELR GNU_HASH VERSYM VERDEF VERNEED
++R_ABS64, R_GLOB_DAT, R_JUMP_SLOT, R_RELATIVE = 257, 1025, 1026, 1027
++FMT_INFO = {
++    0x3: ('<I', 0, (1 << 32) - 1),
++    0xB: ('<i', -(1 << 31), (1 << 31) - 1),
++    0x0: ('<Q', 0, (1 << 64) - 1),
++    0x4: ('<Q', 0, (1 << 64) - 1),
++    0xC: ('<q', -(1 << 63), (1 << 63) - 1),
++}
++
++
++class Error(ValueError):
++    pass
++
++
++def shift_needed(text_end, data_off):
++    """D (bytes, a multiple of 4 KB) that moves data to a 16 KB page past the code, 0 when it already is"""
++    rx = (text_end + HOST_PAGE - 1) & ~(HOST_PAGE - 1)
++    return 0 if data_off >= rx else rx - data_off
++
++
++def relayout_module(mod, extra_data_blocks=()):
++    """(new nso.Module, D, notes) for mod (NSO or NRO). Returns (mod, 0, []) unchanged when data already sits on its own 16 KB page"""
++    (to, tsz), (ro, rsz), (do, dsz) = mod.segments
++    D = shift_needed(tsz, do)
++    if not D: return mod, 0, []
++    if to or tsz > ro or ro + rsz > do or do + dsz != len(mod.image) or ro % PAGE or do % PAGE or D % PAGE:
++        raise Error(f'unexpected segments text {to:#x}+{tsz:#x} ro {ro:#x}+{rsz:#x} data {do:#x}+{dsz:#x} image {len(mod.image):#x}')
++    mv = lambda a: a + D if a >= do else a
++    old = bytes(mod.image)
++    new = bytearray(old[:do]) + bytearray(D) + bytearray(old[do:])
++    n = {'adrp': 0, 'adr': 0, 'literal': 0, 'reloc': 0, 'relr': 0, 'sym': 0, 'eh': 0, 'dyn': 0}
++
++    def put(fmt, o_old, v): struct.pack_into(fmt, new, mv(o_old), v)
++
++    # An NRO's segments are contiguous, so include the padding in its read-only segment.
++    if len(old) >= 0x40 and old[0x10:0x14] == b'NRO0':
++        size = struct.unpack_from('<I', old, 0x18)[0]
++        if size != len(old): raise Error(f'NRO header size {size:#x} != image {len(old):#x}')
++        rsz += D
++        struct.pack_into('<I', new, 0x18, size + D)
++        struct.pack_into('<I', new, 0x2c, rsz)
++        struct.pack_into('<I', new, 0x30, do + D)
++
++    # MOD0: offset at +4, and six offsets relative to MOD0 itself
++    m0 = struct.unpack_from('<I', old, 4)[0]
++    if m0 + 28 > len(old) or old[m0:m0 + 4] != b'MOD0': raise Error(f'no MOD0 at {m0:#x}')
++    struct.pack_into('<I', new, 4, mv(m0))
++    mod0 = list(struct.unpack_from('<6i', old, m0 + 4))
++    for i, r in enumerate(mod0): put('<i', m0 + 4 + 4 * i, mv(m0 + r) - mv(m0))
++
++    # dynamic
++    dyn = m0 + mod0[0]; o = dyn; tags = {}
++    while True:
++        t, v = struct.unpack_from('<qQ', old, o)
++        if t == 0: break
++        tags[t] = v
++        if t in PTR_TAGS and mv(v) != v: put('<Q', o + 8, mv(v)); n['dyn'] += 1
++        o += 16
++    if 17 in tags: raise Error('DT_REL relocations (only RELA is expected on AArch64)')
++
++    # symbols: nchain of DT_HASH, else up to DT_STRTAB (STT_TLS values are TLS block offsets, not module addresses)
++    symtab, strtab = tags.get(6), tags.get(5)
++    if symtab is not None:
++        if 4 in tags: nsym = struct.unpack_from('<I', old, tags[4] + 4)[0]
++        elif strtab is not None: nsym = (strtab - symtab) // 24
++        else: raise Error('DT_SYMTAB without DT_HASH or DT_STRTAB')
++        for i in range(nsym):
++            s = symtab + 24 * i
++            st_type = old[s + 4] & 0xF
++            shndx = struct.unpack_from('<H', old, s + 6)[0]; val = struct.unpack_from('<Q', old, s + 8)[0]
++            if shndx and shndx < 0xff00 and st_type != 6 and mv(val) != val: put('<Q', s + 8, mv(val)); n['sym'] += 1
++
++    # RELA and JMPREL
++    for tab, sz in ((7, 8), (23, 2)):
++        if tab not in tags: continue
++        for k in range(tags[sz] // 24):
++            r = tags[tab] + 24 * k
++            off, info, add = struct.unpack_from('<QQq', old, r)
++            typ, si = info & 0xffffffff, info >> 32
++            if typ not in (R_ABS64, R_GLOB_DAT, R_JUMP_SLOT, R_RELATIVE): raise Error(f'relocation type {typ} at {r:#x}')
++            if typ == R_RELATIVE or (typ == R_ABS64 and si == 0): add = mv(add)
++            struct.pack_into('<QQq', new, mv(r), mv(off), info, add); n['reloc'] += 1
++
++    # DT_RELR: even entries are addresses, odd ones bitmaps; the addend is the slot's content
++    if 36 in tags:
++        where = None
++        for k in range(tags[35] // 8):
++            e = tags[36] + 8 * k; v = struct.unpack_from('<Q', old, e)[0]
++            if not v & 1:
++                put('<Q', e, mv(v)); slots = [v]; where = v + 8
++            else:
++                if where is None: raise Error(f'DT_RELR bitmap before start at {e:#x}')
++                slots = [where + 8 * b for b in range(63) if v >> (b + 1) & 1]; where += 63 * 8
++            for a in slots: put('<Q', a, mv(struct.unpack_from('<Q', old, a)[0])); n['relr'] += 1
++
++    # text: adrp / adr / literal loads into the moved part.
++    # +4 is the MOD0 u32 offset (never code); small inline literal pools in text (below nso_code.DATA_MIN) are collected from in-text literal loads so their bytes are not rewritten.
++    from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
++    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
++    blocks = list(nso_code.data_blocks(bytearray(old), tsz, md)) + list(extra_data_blocks) + [(4, 8)]
++    if m0 < tsz: blocks.append((m0, min(tsz, m0 + 28)))   # MOD0 in text: b'MOD0' (0x30444F4D) matches the adr bitmask
++    code = lambda a: not any(s <= a < e for s, e in blocks)
++    sx = lambda v, b: v - (1 << b) if v >> (b - 1) & 1 else v
++    lit_words = set()
++    for a in range(0, tsz, 4):
++        if not code(a): continue
++        w = struct.unpack_from('<I', old, a)[0]
++        if w & 0x3B000000 == 0x18000000 and (w >> 30) != 3:   # ldr / ldrsw (literal), not prfm or unallocated opc=3 V=1
++            t = a + sx((w >> 5) & 0x7FFFF, 19) * 4
++            if 0 <= t < tsz:
++                opc, vec = w >> 30, (w >> 26) & 1
++                width = 4 if opc == 0 else 8 if opc == 1 else (16 if vec else 4)
++                for p in range(t & ~3, min(tsz, t + width), 4): lit_words.add(p)
++    for a in range(0, tsz, 4):
++        if not code(a) or a in lit_words: continue
++        w = struct.unpack_from('<I', old, a)[0]
++        if w & 0x1F000000 == 0x10000000:   # adr / adrp
++            imm = sx(((w >> 5) & 0x7FFFF) << 2 | (w >> 29) & 3, 21)
++            if w >> 31:
++                t = (a & ~0xFFF) + (imm << 12)
++                if t < do: continue
++                imm += D >> 12; n['adrp'] += 1
++            else:
++                t = a + imm
++                if t < do: continue
++                imm += D; n['adr'] += 1
++            if not -(1 << 20) <= imm < 1 << 20: raise Error(f'adr(p) at {a:#x} out of range after the move')
++            imm &= 0x1FFFFF
++            w = (w & 0x9F00001F) | (imm & 3) << 29 | (imm >> 2) << 5
++            struct.pack_into('<I', new, a, w)
++        elif w & 0x3B000000 == 0x18000000 and (w & 0xFF000000) != 0xDC000000:   # ldr / ldrsw / prfm (literal), excluding unallocated opc=3 V=1
++            imm = sx((w >> 5) & 0x7FFFF, 19); t = a + imm * 4
++            if t < do: continue
++            imm += D >> 2
++            if not -(1 << 18) <= imm < 1 << 18: raise Error(f'literal load at {a:#x} out of range after the move')
++            struct.pack_into('<I', new, a, (w & 0xFF00001F) | (imm & 0x7FFFF) << 5); n['literal'] += 1
++
++    # .eh_frame_hdr and .eh_frame (old offsets; a pointer read at o from base b to target t is rewritten as mv(t) - mv(b))
++    ehs, ehe = m0 + mod0[3], m0 + mod0[4]
++    has_eh_hdr = ehe - ehs >= 8 and old[ehs] == 1
++    has_raw_eh = (not has_eh_hdr and ehe == ehs and mod0[3] != 0 and
++                  ehs + 8 <= len(old) and struct.unpack_from('<I', old, ehs)[0] not in (0, 0xFFFFFFFF) and
++                  struct.unpack_from('<I', old, ehs + 4)[0] == 0)
++    if has_eh_hdr or has_raw_eh:
++        def fix(o, enc, optional=False):
++            """rewrite the encoded pointer at old offset o; returns (old target, size)"""
++            enc &= 0x7F   # strip DW_EH_PE_indirect: adjust the stored pointer itself, not its dereference
++            fmt, app = enc & 0xF, enc & 0x70
++            info_f = FMT_INFO.get(fmt)
++            if not info_f: raise Error(f'pointer encoding {enc:#x} at {o:#x}')
++            f, lo_v, hi_v = info_f
++            v = struct.unpack_from(f, old, o)[0]; sz = struct.calcsize(f)
++            if optional and v == 0: return 0, sz
++            base = o if app == 0x10 else ehs if app == 0x30 else 0 if app == 0 else None
++            if base is None: raise Error(f'pointer application {app:#x} at {o:#x}')
++            t = base + v; nv = mv(t) - mv(base)
++            if not lo_v <= nv <= hi_v: raise Error(f'encoded pointer {enc:#x} at {o:#x} overflows after the move ({nv:#x})')
++            if nv != v: put(f, o, nv); n['eh'] += 1
++            return t, sz
++        ehf = ehs if has_raw_eh else None
++        if has_eh_hdr:
++            _, penc, cenc, tenc = old[ehs:ehs + 4]
++            o = ehs + 4
++            if penc != 0xFF:
++                ehf, s = fix(o, penc); o += s
++            if cenc == 0xFF:
++                cnt = 0
++            elif (cenc & 0xF) in (0x3, 0xB):
++                cnt = struct.unpack_from('<I' if (cenc & 0xF) == 3 else '<i', old, o)[0]; o += 4
++            else:
++                raise Error(f'eh_frame_hdr count encoding {cenc:#x}')
++            if tenc not in (0xFF, 0):
++                for _ in range(cnt):
++                    o += fix(o, tenc)[1]; o += fix(o, tenc)[1]
++        # walk .eh_frame
++        if ehf is not None:
++            cies, o = {}, ehf
++            while o + 4 <= len(old):
++                ln = struct.unpack_from('<I', old, o)[0]
++                if ln == 0: break
++                if ln == 0xFFFFFFFF: raise Error('64-bit eh_frame record')
++                cid = struct.unpack_from('<I', old, o + 4)[0]; end = o + 4 + ln
++                if cid == 0:   # CIE
++                    p = o + 9; ver = old[o + 8]
++                    aug = old[p:old.index(b'\0', p)]; p += len(aug) + 1
++                    _, p = nso_code._uleb(old, p)
++                    while old[p] & 0x80: p += 1
++                    p += 1
++                    p = p + 1 if ver == 1 else nso_code._uleb(old, p)[1]
++                    r_enc, l_enc, has_p = 0, None, False
++                    if aug.startswith(b'z'):
++                        _, p = nso_code._uleb(old, p)
++                        for ch in aug[1:].decode():
++                            if ch == 'R': r_enc = old[p]; p += 1
++                            elif ch == 'L': l_enc = old[p]; p += 1
++                            elif ch == 'P': pe = old[p]; p += 1; p += fix(p, pe)[1]; has_p = True
++                            elif ch in 'SB': pass
++                            else: raise Error(f'CIE augmentation {aug!r}')
++                    cies[o] = (r_enc, l_enc, has_p, aug.startswith(b'z'))
++                else:
++                    cie = o + 4 - cid
++                    r_enc, l_enc, has_p, z = cies[cie]
++                    p = o + 8
++                    if r_enc != 0xFF:
++                        p += fix(p, r_enc)[1]
++                        rfmt = FMT_INFO.get(r_enc & 0xF)
++                        if not rfmt: raise Error(f'FDE range encoding {r_enc:#x} at {p:#x}')
++                        p += struct.calcsize(rfmt[0])   # pc range: no application
++                    if z:
++                        aug_len, p = nso_code._uleb(old, p)
++                        if aug_len > 0 and l_enc is not None and l_enc != 0xFF:
++                            lsda, _ = fix(p, l_enc, optional=True)
++                            if lsda and has_p:
++                                lpe = old[lsda]
++                                if lpe != 0xFF: fix(lsda + 1, lpe)
++                o = end
++
++    notes = [f'moved data by {D:#x}: {do:#x} -> {do + D:#x}',
++             ', '.join(f'{k} {v}' for k, v in n.items())]
++    return nso.Module(new, ((0, tsz), (ro, rsz), (do + D, dsz)), mod.bss, mod.build_id), D, notes
++
++
++def main():
++    src = sys.argv[1]
++    dst = sys.argv[2] if len(sys.argv) > 2 else None
++    with open(src, 'rb') as f: raw = f.read()
++    try:
++        mod = nso.load(raw, src)
++        out, D, notes = relayout_module(mod)
++    except (nso.Error, Error) as e:
++        sys.exit(f'[RED] {src}: {e}')
++    if dst:
++        if raw[0x10:0x14] != b'NRO0': sys.exit(f'[RED] {src}: writing an output file is only supported for NROs (NSOs are relaid out in memory by patch_nso.py)')
++        with open(dst, 'wb') as f: f.write(bytes(out.image) if D else raw)
++    print(f'{os.path.basename(src)}: ' + ('; '.join(notes) if D else 'data already on a 16 KB page of its own'))
++
++
++if __name__ == '__main__': main()
+diff --git a/dm/tools/patch_nso.py b/dm/tools/patch_nso.py
+index 8416559e..77299426 100644
+--- a/dm/tools/patch_nso.py
++++ b/dm/tools/patch_nso.py
+@@ -23,7 +23,7 @@ if capstone.cs_version()[0] != 5:   # the rewriter uses Capstone 5's names (CS_A
+     sys.exit(f'[RED] Capstone {capstone.__version__} is unsupported; the rewriter requires Capstone 5.x. Run: {shlex.join([sys.executable, "-m", "pip", "install", "capstone>=5,<6"])}')
+ from capstone import *
+ from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
+-import nso, nso_asm
++import mod_layout, nso, nso_asm
+ from nso_asm import *   # the instruction encoders (B, ADRP, LDRX, ...), shared with the per-build patch files
+ 
+ # The NSP script terminates a failed or cancelled rewrite with SIGTERM. Exit through the pool's context manager so it reaps the workers too.
+@@ -36,6 +36,12 @@ src, outdir, NAME = sys.argv[1], sys.argv[2], sys.argv[3]
+ # An NSO, or an NRO (a module the game loads at run time with nn::ro, Super Smash Bros. Ultimate's fighter code), rewritten as an NSO of the same layout would be. nso.py checks the file
+ # against its header before anything is allocated (a damaged module stops here with a [RED] line)
+ MOD = nso.cli_read(src)
++ORIG_TEXT = bytes(MOD.image[:MOD.text_end])   # the text as the file has it, before any relayout, cut or site: <name>.changed.tsv compares against it
++# Horizon maps modules at 4 KB, Apple hosts at 16 KB (W^X / signed __TEXT): move writable data up by whole 4 KB pages when it would share the code's 16 KB page (mod_layout.py).
++# EA SPORTS FC 24's Engine.BuildInfo.nro: text 0x1000, ro 0x2000, data 0x1000 at 0x3000, SIGBUS at its first relocation
++try: MOD, _relayout_D, _relayout_notes = mod_layout.relayout_module(MOD)
++except mod_layout.Error as e: sys.exit(f'[RED] {NAME}: {e}')
++if _relayout_D: print(f'{NAME}: ' + '; '.join(_relayout_notes))
+ bss = MOD.bss
+ DATA_END = len(MOD.image) + bss
+ # Every jump between the patch area and the code is a B (±128 MB). A patch area appended after the image (with bss) cannot reach the code when it would start beyond 112 MB (leaving 16 MB for the patch area): Metroid Dread's main has about 1.8 GB of bss (the engine's static heap); Engage's main starts its patch area at about 103 MB and keeps it after the image.
+@@ -62,7 +68,6 @@ if TWO:
+ elif BIG_TEXT: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or (0x8000000 - 0x10000 - MOD.text_end) & ~0xFFFF
+ SPLIT = max(0x8000000 - FRONT - 0x100000, BACK_MIN) if TWO else None
+ IMG = MOD.image
+-ORIG_TEXT = bytes(IMG[:MOD.text_end])   # the text as the file has it, before any cut or site: <name>.changed.tsv compares against it
+ if not FAR: IMG.extend(bytes(bss))
+ TEXT_END = MOD.text_end
+ RO_OFF, DATA_OFF = MOD.segments[1][0], MOD.segments[2][0]
+@@ -960,6 +965,7 @@ def func_of(a):
+     return (max((e for s, e in DATA_BLOCKS if e <= a), default=0), starts[0]) if starts else (a, a + 4)
+ done = set(); windows = []; jumps = {}; tabjumps = {}; tailcalls = set(); retries = []
+ guarded_tails = []   # (guard, br) of each table jump_guarded_tail resolved: nothing may land past the guard
++copied_cfg = {}   # br x18 → (function or piece) jump_copied_guard resolved it in: rechecked with the direct branches from elsewhere, as guarded_cfg
+ guarded_cfg = {}   # (function or piece) → one br x18 jump_guarded_cfg resolved there: rechecked with the direct branches from elsewhere and the tables resolved later
+ def guarded_count(ctx, kc, kl):
+     """How many entries the compare ctx[kc] (cmp index,#N) lets the table load ctx[kl] read, or None when no branch on its flags guards the load. A compare bounds the index only
+@@ -1005,6 +1011,28 @@ def check_before_copy(insl, ctx, ld, idx):
+         if writes(p) & (idx | {src}): return None
+     else: return None
+     return ctx[k - 2]
++def copy_then_check(ctx, ld, idx):
++    """The index copied from a register, then that source checked, with the table base built between the check and the load (Crash Bandicoot N. Sane Trilogy 1.0.0 main+0x997b5c:
++    mov w18,w14; cmp w14,#3; b.hi; adrp x2 + add x2; ldrsw x18,[x2,x18,lsl #2]; add x18,x18,x2; br x18). Walking back from the load, jump_offsets meets the cmp while the index is
++    still w18 and the mov only after it, and check_before_copy needs the cmp; b.hi right before the load. Accepted when, on the straight run in ctx from the mov to the load, the
++    compare's branch guards the load (guarded_count), and nothing but the compare writes the index or the source and no call is made. Tried only when every other form has failed
++    (jump_offsets copy_first), so sites that rewrote before come out the same. → (cmp, entries) or None"""
++    k0 = ctx.index(ld)
++    if any(b.address != a.address + 4 for a, b in zip(ctx[:k0], ctx[1:k0 + 1])): return None
++    for i in range(k0 - 1, -1, -1):
++        p = ctx[i]
++        m = re.fullmatch(r'(w\d+), #(0x[0-9a-f]+|\d+)', p.op_str) if p.mnemonic == 'cmp' else None
++        if not m or m.group(1) in idx: continue
++        src = m.group(1); n = guarded_count(ctx, i, k0)
++        if n is None: return None
++        for q in range(i - 1, -1, -1):
++            mm = re.fullmatch(r'(w\d+), (w\d+)', ctx[q].op_str) if ctx[q].mnemonic == 'mov' else None
++            if not (mm and mm.group(1) in idx and mm.group(2) == src): continue
++            between = ctx[q + 1:k0]
++            if any(x.mnemonic in ('bl', 'blr') or writes_reg_any(x, idx | {src}) for x in between): return None
++            return p, n
++        return None
++    return None
+ def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
+     """The br x18 is preceded by the offset-table form (Engage main+0x12eec94): cmp w18,#N; b.hi; ldrsw x18,[xB,x18,lsl #2]; add x18,x18,xB.
+     The index may be another register, and the bounds check may be on a register copied into it: Link's Awakening's GLSLC (subsdk0+0x1be6e8) has
+@@ -1058,6 +1086,8 @@ def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
+     if not cmp and copy_first:
+         cmp = check_before_copy(insl, ctx, ld, idx | copies)   # cmp; b.hi right before the load
+         if cmp: n = int(cmp.op_str.split('#')[1], 0) + 1
++    if not cmp and copy_first and (ct := copy_then_check(ctx, ld, {'w' + re.fullmatch(rf'{t}, \[{rb}, x(\d+), lsl #2\]', ld.op_str).group(1)})):   # pyright: ignore[reportOptionalMemberAccess]
++        cmp, n = ct
+     if not cmp: return None
+     k = insl.index(ld); lo = page = None
+     for p in reversed(insl[max(0, k - 256):k]):   # the writer chain of the table base
+@@ -1307,6 +1337,139 @@ def jump_guarded_cfg(insl, j, fa, fb, entries=()):
+             if old != merged: states[dest] = merged; pending.append(dest)
+     if any(kl not in states or states[kl][bases.index(rb)] != tb for kl, rb, tb, _ in dispatches.values()): return None
+     return dispatches[j][3]
++def jump_copied_guard(insl, j, fa, fb, entries=()):
++    """An offset table whose index was copied from the checked register far back, the check repeated on several paths into the load (Spyro Reignited Trilogy 1.01 main+0x22eb86c:
++    mov w0,w18 at +0x22eb7a0, then a switch on x0 (br x2), then three blocks that each end cmp w18,#4 and b.ls / b.hi into ldrsw x18,[x11,x0,lsl #2]; add x18,x18,x11; br x18, with x11
++    set 110 instructions before). check_before_copy walks back in address order and meets another block's write of x18; jump_guarded_cfg refuses the function's calls.
++    The proof is a forward data flow over the function (or analysis piece) from unknown states at its start, at the given entries (direct branches from elsewhere, which the driver supplies
++    on its last check) and at the targets of tables resolved outside it. Facts: wD == wS after mov wD,wS (xD is then the zero-extended wS); wR <= N on the edge a cmp wR,#N lets through
++    (b.ls / b.lo taken, b.hi / b.hs not taken), shared by the registers equal to R; which registers were last written as wN (zero upper half); the constant each table base holds (adrp,
++    add, mov xD,xS). A write ends a register's facts; a call or system call ends those of x0-x18 and x30; any flag-setting instruction ends the compare's. Every br in the function must be an
++    offset table (ldrsw xE,[xB,xI,lsl #2]; add xD,xE,xB; br xD on a straight run) whose entries are assumed from the nearest cmp before its load, or one resolved earlier; at the fixed
++    point each load must see its index zero-extended and bounded by that assumption, and its base the constant assumed, so the edges assumed are the edges taken. Tried last, so tables
++    older recognizers resolve keep their targets. A target missed would trap (site_br_tab ends in brk), never jump elsewhere. Returns the targets of insl[j], or None"""
++    if not insl or insl[0].address != fa or insl[-1].address + 4 != fb or any(b.address != a.address + 4 for a, b in zip(insl, insl[1:])): return None
++    addresses = {p.address: k for k, p in enumerate(insl)}
++    canon = {'lr': 'x30', 'fp': 'x29'}
++    def direct(p): return p.mnemonic in ('b', 'cbz', 'cbnz', 'tbz', 'tbnz') or p.mnemonic.startswith('b.')
++    def table(k):   # the br insl[k] as (load index, index register wI, base xB, assumed entries, targets), or None
++        ctx = insl[max(0, k - 16):k + 1]; dest = canon.get(insl[k].op_str, insl[k].op_str)
++        if any(q.address != p.address + 4 for p, q in zip(ctx, ctx[1:])) or not re.fullmatch(r'x\d+', dest): return None
++        add = next((p for p in reversed(ctx[:-1]) if p.mnemonic == 'add' and re.fullmatch(rf'{dest}, x\d+, x\d+', p.op_str)), None)
++        if not add: return None
++        _, ent, base = add.op_str.split(', '); ka = ctx.index(add)
++        ld = next((p for p in reversed(ctx[:ka]) if p.mnemonic == 'ldrsw' and re.fullmatch(rf'{ent}, \[{base}, x\d+, lsl #2\]', p.op_str)), None)
++        if not ld: return None
++        kl = ctx.index(ld); idx = ld.op_str.split(', ')[2]
++        if base in (ent, idx): return None
++        if any(writes_reg(p, ent) or writes_reg(p, base) for p in ctx[kl + 1:ka]) or any(writes_reg(p, dest) for p in ctx[ka + 1:-1]): return None
++        if any(p.mnemonic in ('b', 'bl', 'br', 'blr', 'ret', 'cbz', 'cbnz', 'tbz', 'tbnz', 'svc') or p.mnemonic.startswith('b.') for p in ctx[kl + 1:-1]): return None
++        cmp = next((p for p in reversed(ctx[:kl]) if p.mnemonic == 'cmp' and re.fullmatch(r'w\d+, #(0x[0-9a-f]+|\d+)', p.op_str)), None)
++        if not cmp: return None
++        return (k - len(ctx) + 1 + kl, 'w' + idx[1:], base, int(cmp.op_str.split('#')[1], 0) + 1)
++    dispatches = {}
++    for k, p in enumerate(insl):
++        if p.mnemonic in ('svc', 'hvc', 'smc', 'eret', 'drps'): return None
++        if p.mnemonic == 'ret' and p.op_str not in ('', 'x30', 'lr'): return None
++        if p.mnemonic != 'br': continue
++        d = table(k)
++        if d is None: return None
++        dispatches[k] = d
++    if j not in dispatches: return None
++    bases = sorted({b for _, _, b, _ in dispatches.values()})
++    def cands(rb):   # the adrp + add constants the function builds in rb
++        out = set()
++        for k, p in enumerate(insl):
++            if p.mnemonic == 'adrp' and p.op_str.startswith(rb + ','):
++                for q in insl[k + 1:]:
++                    if direct(q) or q.mnemonic in ('br', 'ret'): break
++                    if not writes_reg(q, rb): continue
++                    m = re.fullmatch(rf'{rb}, {rb}, #(0x[0-9a-f]+|\d+)', q.op_str) if q.mnemonic == 'add' else None
++                    if m: out.add(p.operands[1].imm + int(m.group(1), 0))
++                    break
++        return out
++    assumed = {}   # br index → (base constant, targets)
++    for k, (kl, wi, rb, n) in dispatches.items():
++        valid = []
++        for tb in cands(rb):
++            if not 0 <= tb <= len(IMG) - 4 * n: continue
++            targets = [tb + struct.unpack_from('<i', IMG, tb + 4 * z)[0] for z in range(n)]
++            if all(t in addresses for t in targets): valid.append((tb, targets))
++        if insl[k].address in tabjumps: valid = [v for v in valid if v[1] == tabjumps[insl[k].address]]
++        if len(valid) != 1: return None
++        assumed[k] = valid[0]
++    sets_flags = ('cmp', 'cmn', 'tst', 'ccmp', 'ccmn', 'fcmp', 'fcmpe', 'fccmp', 'fccmpe', 'adds', 'subs', 'ands', 'bics', 'adcs', 'sbcs', 'negs', 'ngcs', 'msr', 'bl', 'blr')
++    calls = {f'w{r}' for r in range(19)} | {'w30'}
++    # state: (equal pairs, bounds {wR: N}, zero-extended set, base constants tuple, flags (wR, N) or None)
++    def close(eq, bnd, r, n):   # wR <= n, and every register equal to R
++        bnd = dict(bnd); todo = [r]; seen = set()
++        while todo:
++            x = todo.pop()
++            if x in seen: continue
++            seen.add(x); bnd[x] = min(bnd.get(x, n), n)
++            todo += [b for a, b in eq if a == x] + [a for a, b in eq if b == x]
++        return frozenset(bnd.items())
++    def step(k, st):
++        p = insl[k]; eq, bnd, zx, cst, fl = st; bnd = dict(bnd)
++        w = set() if p.mnemonic in ('cmp', 'cmn', 'tst') else written_w(p)
++        if p.mnemonic in ('bl', 'blr', 'svc'): w |= calls
++        eq = {e for e in eq if not set(e) & w}; [bnd.pop(r, None) for r in w]; zx = set(zx) - w
++        m = re.fullmatch(r'(w\d+), (w\d+)', p.op_str) if p.mnemonic == 'mov' else None
++        if m and m.group(1) != m.group(2):
++            d, s = m.groups(); eq.add((d, s)); zx.add(d)
++            if s in bnd: bnd[d] = bnd[s]
++        elif w and p.op_str.startswith('w') and p.mnemonic not in ('bl', 'blr', 'svc'):
++            first = p.op_str.split(',')[0]
++            if first in w: zx.add(first)
++        cst = list(cst)
++        for r, rb in enumerate(bases):
++            if not writes_reg(p, rb) and not (p.mnemonic in ('bl', 'blr', 'svc') and num(rb) <= 18): continue
++            val = None
++            if p.mnemonic == 'adrp' and p.op_str.startswith(rb + ','): val = p.operands[1].imm
++            a = re.fullmatch(rf'{rb}, {rb}, #(0x[0-9a-f]+|\d+)', p.op_str) if p.mnemonic == 'add' else None
++            if a and cst[r] is not None: val = (cst[r] + int(a.group(1), 0)) & 0xffffffffffffffff
++            mv = re.fullmatch(rf'{rb}, (x\d+)', p.op_str) if p.mnemonic == 'mov' else None
++            if mv and mv.group(1) in bases: val = cst[bases.index(mv.group(1))]
++            cst[r] = val
++        c = re.fullmatch(r'(w\d+), #(0x[0-9a-f]+|\d+)', p.op_str) if p.mnemonic == 'cmp' else None
++        if c: fl = (c.group(1), int(c.group(2), 0))
++        elif p.mnemonic in sets_flags or p.mnemonic in ('svc',): fl = None
++        return frozenset(eq), frozenset(bnd.items()), frozenset(zx), tuple(cst), fl
++    def refine(st, cond, taken):
++        eq, bnd, zx, cst, fl = st
++        if fl is None: return st
++        r, n = fl
++        lim = {('b.ls', True): n, ('b.lo', True): n - 1, ('b.cc', True): n - 1, ('b.hi', False): n, ('b.hs', False): n - 1, ('b.cs', False): n - 1}.get((cond, taken))
++        if lim is None or lim < 0: return st
++        return eq, close(eq, bnd, r, lim), zx, cst, fl
++    def join(a, b):
++        ba, bb = dict(a[1]), dict(b[1])
++        return (a[0] & b[0], frozenset((r, max(ba[r], bb[r])) for r in ba.keys() & bb.keys()), a[2] & b[2],
++                tuple(x if x == y else None for x, y in zip(a[3], b[3])), a[4] if a[4] == b[4] else None)
++    entries = set(entries) | {fa}
++    entries.update(t for at, targets in tabjumps.items() if not fa <= at < fb for t in targets if t in addresses)
++    entries.update(t for at, (b, width) in jumps.items() if not fa <= at < fb and b < fb and fa < b + 4 * width for t in addresses if b <= t < b + 4 * width)
++    if not entries <= addresses.keys(): return None
++    unknown = (frozenset(), frozenset(), frozenset(), (None,) * len(bases), None)
++    states = {addresses[t]: unknown for t in entries}; pending = list(states)
++    while pending:
++        k = pending.pop(); p = insl[k]; out = step(k, states[k])
++        if p.mnemonic == 'br': succ = [(addresses[t], out) for t in assumed[k][1]]
++        elif p.mnemonic == 'ret': succ = []
++        elif direct(p):
++            t = p.operands[-1].imm; succ = []
++            if t in addresses: succ.append((addresses[t], refine(out, p.mnemonic, True)))
++            elif p.mnemonic != 'b' and not p.mnemonic.startswith('b.'): pass
++            if p.mnemonic != 'b' and k + 1 < len(insl): succ.append((k + 1, refine(out, p.mnemonic, False)))
++        else: succ = [(k + 1, out)] if k + 1 < len(insl) else []
++        for dest, s in succ:
++            old = states.get(dest); merged = s if old is None else join(old, s)
++            if old != merged: states[dest] = merged; pending.append(dest)
++    for k, (kl, wi, rb, n) in dispatches.items():
++        if kl not in states: continue   # unreachable: no edge from it was used
++        eq, bnd, zx, cst, fl = states[kl]; bnd = dict(bnd)
++        if wi not in zx or bnd.get(wi, n) > n - 1 or wi not in bnd or cst[bases.index(rb)] != assumed[k][0]: return None
++    return assumed[j][1]
+ def jump_adr_offsets(insl, j):
+     """Entries relative to an adr rather than to the table (Tears of the Kingdom main+0x393bb0): cmp w0,#5; b.hi; ...; adr x18,#L; ldrsw x1,[x17,x0,lsl #2];
+     add x18,x18,x1; br x18 → target = L + entry, with the table base x17 from adrp + add. Tried only where jump_offsets finds nothing. Returns all targets, or None if not recognized"""
+@@ -1518,8 +1681,18 @@ def tail_call(insl, j):
+ 
+ def jump_bytes_far(insl, j):
+     """The byte / halfword table form with its add further back (Octopath Traveler 0 main+0x37f9bc8: adr x18,#L; ldrb w0,[x17,x15]; add x18,x18,x0,lsl #2, then 17 register moves before br x18).
+-    Up to 32 instructions back, and x18 must not change between the add and the br. Tried only where the 16-instruction search and the offset forms find nothing. Returns (base, width) or None"""
++    Up to 32 instructions back, and x18 must not change between the add and the br. Tried only where the 16-instruction search and the offset forms find nothing. Returns (base, width) or None.
++    Up to 512 back when those 32 hold no write of x18 (EA SPORTS FC 24 1.0.0 main+0x1574468: adr x18; ldrb w0,[x3,x17]; add x18,x18,x0,lsl #2, then 162 vector instructions before
++    the br): then the run from the adr to the br must be straight, with no call and no direct branch of the function landing inside it"""
+     ctx = insl[max(0, j - 32):j]
++    if not any(writes_reg(p, 'x18') for p in ctx):
++        ctx = insl[max(0, j - 512):j]
++        ka = next((k for k in range(len(ctx) - 1, -1, -1) if ctx[k].mnemonic == 'adr' and ctx[k].op_str.startswith('x18,')), None)
++        if ka is None: return None
++        ctx = ctx[ka:]; lo, hi = ctx[0].address, insl[j].address
++        def flow(p): return p.mnemonic in ('b', 'bl', 'br', 'blr', 'ret', 'cbz', 'cbnz', 'tbz', 'tbnz', 'svc') or p.mnemonic.startswith('b.')
++        if hi - lo != 4 * len(ctx) or any(flow(p) for p in ctx): return None
++        if any(flow(p) and p.operands and p.mnemonic not in ('br', 'blr', 'ret', 'svc') and lo < p.operands[-1].imm <= hi for p in insl): return None
+     for k in range(len(ctx) - 1, -1, -1):
+         p = ctx[k]
+         if p.mnemonic == 'add' and p.op_str.startswith('x18, x18,') and 'lsl #2' in p.op_str: break
+@@ -1656,6 +1829,7 @@ for fa, fb in funcs:
+                 if not tgt: tgt = jump_offsets(insl, j, copy_first=True, far_base=True, forward_base=True)   # a unique base initialized in a later block that branches backward
+                 if not tgt and (g := jump_guarded_tail(insl, j)): tgt = g[0]; guarded_tails.append((g[1], ins.address))   # the index a mask of a value another guard bounds
+                 if not tgt and (tgt := jump_guarded_cfg(insl, j, fa, fb)): guarded_cfg.setdefault((fa, fb), ins.address)   # guarded runs whose bases other paths set
++                if not tgt and (tgt := jump_copied_guard(insl, j, fa, fb)): copied_cfg[ins.address] = (fa, fb)   # the index copied far back, checked on each path into the load
+                 assert tgt, f'jump table {ins.address:x}'
+                 tabjumps[ins.address] = tgt; continue
+             jumps[ins.address] = (base, width)
+@@ -1700,7 +1874,7 @@ new_mid = {x.address for w in windows if w[0].address in newly_accepted for x in
+ past_guard = {a for head, end in guarded_tails for a in range(head + 4, end + 4, 4)}
+ for at, tgt in tabjumps.items(): assert not past_guard.intersection(tgt), f'jump table past a guard {at:x}'
+ for at, (b, width) in jumps.items(): assert not any(b <= a < b + 4 * width for a in past_guard), f'jump table past a guard {at:x}'
+-cfg_ranges = sorted(guarded_cfg); cfg_starts = [fa for fa, _ in cfg_ranges]; cfg_entries = {r: set() for r in cfg_ranges}
++cfg_ranges = sorted(set(guarded_cfg) | set(copied_cfg.values())); cfg_starts = [fa for fa, _ in cfg_ranges]; cfg_entries = {r: set() for r in cfg_ranges}
+ if new_mid or past_guard or cfg_ranges:
+     for start, end in CODE_RANGES:
+         for at in range(start, end - 3, 4):
+@@ -1718,6 +1892,9 @@ if new_mid or past_guard or cfg_ranges:
+ for (fa, fb), at in guarded_cfg.items():
+     insl = disasm_fn(fa, fb)
+     assert jump_guarded_cfg(insl, next(k for k, p in enumerate(insl) if p.address == at), fa, fb, cfg_entries[(fa, fb)]) == tabjumps[at], f'jump table {at:x}: an entry from elsewhere is not proved'
++for at, (fa, fb) in copied_cfg.items():
++    insl = disasm_fn(fa, fb)
++    assert jump_copied_guard(insl, next(k for k, p in enumerate(insl) if p.address == at), fa, fb, cfg_entries[(fa, fb)]) == tabjumps[at], f'jump table {at:x}: an entry from elsewhere is not proved'
+ 
+ def put_branch(at, to): struct.pack_into('<I', IMG, at, B(at, to))
+ for wseg in windows:
+@@ -1880,6 +2057,13 @@ STEP_MAX = 0   # n = the stubs give the game steps of at most n vsyncs (ctx.step
+ RENDER_SCALE = 0   # n = the build has a render-scale stub (state +0x10) that takes scales up to n: the fixups table says so (RENDER_SCALE n), the loader holds DM_RENDER_SCALE to it and the launcher offers the setting up to it (dm/games/settings.tsv)
+ LIVE_SCALE = 0   # 1 = its render-scale stubs also read the host's live factor at state +0x14 (ctx.live_scale): the fixups table says so (LIVE_SCALE 1), and the host sets the heat ladder's resolution rungs and the GPU clock rescue there (hle_nvn.c scale_set)
+ FS_CAPABILITIES = set()   # capabilities the frame step stubs declare (ctx.capabilities)
++CHEAT_SW = None   # (offset on the switch page, count): the words of the game's built-in cheats (ctx.cheat_switches), which the host's cheat engine alone writes (hle_cheats.c)
++def cheat_switches(off, n, page):   # page: the switch page the game's cheat file writes to
++    global CHEAT_SW
++    assert page == (FS_STATE_OFF or SW_STATE_OFF), f'cheat switches: the cheat file writes to a page at {page:#x}, the page is at {FS_STATE_OFF or SW_STATE_OFF:#x}'
++    assert (FS_STATE_OFF or SW_STATE_OFF) and CHEAT_SW is None and off % 4 == 0 and off >= 0x100 and 0 < n <= 256 and off + 4 * n <= 0x1000, f'cheat switches: {n} words at state +{off:#x}'
++    assert not any(off <= o < off + 4 * n for o, *_ in FS_ENV.values()), 'cheat switches overlap a game switch'
++    CHEAT_SW = off, n
+ FS_ENV = {}   # name -> (state offset, default, lo, hi): the profile switches the frame step stubs read (ctx.env; loader.c state_env)
+ SW_STATE_OFF = 0   # the switch page (SW_WANT above), when the main has no frame step state page
+ INTERVAL_FLOOR_WORD = 0xf8   # the interval floor's u32 in the state page, written by the host (hle_nvn.c interval_floor_tick)
+@@ -1965,13 +2149,14 @@ if FS_STATE_OFF:   # the build's stubs (FRAME_STEP of its patches.py), or those
+ # A main with no frame step whose stubs read game switches (Donkey Kong Bananza v458752's preset trades, Fortune's Weave, Pokopia, Star Fox) sets switches = True on its STUBS
+ # function: it gets the switch page after the key page (SW_WANT above), ctx.state is its offset, and the fixups table names it SWITCH_STATE_OFF, not FPS_STATE_OFF, so the host
+ # installs its switches (loader.c install_switch_page) and reads them again about once a second, while it keeps the game's own pacing (hle_nvn.c dm_fps_state stays NULL).
+-# A ctx.env in a main with neither page stops the rewrite (fs_env)
++# A ctx.env in a main with neither page stops the rewrite (fs_env). ctx.cheat_switches(offset, n, page) declares n u32 words of that page as the game's built-in cheats (Hogwarts Legacy): a cheat
++# file writes them by address like any data, and the host zeroes those no running cheat wrote in a pass (hle_cheats.c sw_commit), so code cheats work in an iPhone's signed code and go off by themselves
+ STUBS = PATCHES['STUBS']
+ if BUILD_ID in STUBS or STUB_MATCH:   # the build's own, or those placed by their function (MATCH_STUBS: ctx.base is its start, ctx.others its other functions, ctx.found an anchored rule's find)
+     use_area(STUB_MATCH[1] if STUB_MATCH else 0)
+     (STUB_MATCH[0]['stub'] if STUB_MATCH else STUBS[BUILD_ID])(types.SimpleNamespace(here=here, emit=emit, site=lambda off, orig: stub_site(off, orig, 'stub'),
+                                                        put=lambda off, words, why: stub_put(off, words, why + (' [function match]' if STUB_MATCH else ''), 'stub'), address=lambda off: stub_address(off, 'stub'),
+-                                                       state=FS_STATE_OFF or SW_STATE_OFF, env=fs_env, area=use_area,
++                                                       state=FS_STATE_OFF or SW_STATE_OFF, env=fs_env, cheat_switches=cheat_switches, area=use_area,
+                                                        base=STUB_MATCH[1] if STUB_MATCH else 0, others=STUB_MATCH[2] if STUB_MATCH else {}, found=STUB_MATCH[3] if STUB_MATCH else None,
+                                                        orig_words=lambda off, n: list(struct.unpack_from(f'<{n}I', ORIG_TEXT, off))))   # the text's words as the file has them, before any rewrite
+ 
+@@ -2367,14 +2552,15 @@ if FAR:   # patch area before the base: file = text + ro + data (padded to 16K)
+ else:
+     open(P('patched.bin'), 'wb').write(IMG + bytearray(PATCH_OFF - len(IMG)) + patch)
+ with open(os.path.join(outdir, 'build_src.sha256'), 'w') as f:   # the same for every module: the rewriter and every patch file, by path from dm/tools
+-    for src_ in (os.path.abspath(__file__), nso.__file__, nso_code.__file__, nso_asm.__file__, ue_cvar.__file__, ue_malloc.__file__, fps_target.__file__, ue_fixed_rate.__file__, unity_fps.__file__, unity_bucket.__file__, ue_region.__file__, ue_ring.__file__, snowdrop_pools.__file__, os.path.join(os.path.dirname(ue_malloc.__file__), 'loader_census.py'), x18_rename.__file__, *PATCH_FILES): f.write(hashlib.sha256(open(src_, 'rb').read()).hexdigest() + f'  {os.path.relpath(os.path.abspath(src_), os.path.dirname(os.path.abspath(__file__)))}\n')
++    for src_ in (os.path.abspath(__file__), nso.__file__, mod_layout.__file__, nso_code.__file__, nso_asm.__file__, ue_cvar.__file__, ue_malloc.__file__, fps_target.__file__, ue_fixed_rate.__file__, unity_fps.__file__, unity_bucket.__file__, ue_region.__file__, ue_ring.__file__, snowdrop_pools.__file__, os.path.join(os.path.dirname(ue_malloc.__file__), 'loader_census.py'), x18_rename.__file__, *PATCH_FILES): f.write(hashlib.sha256(open(src_, 'rb').read()).hexdigest() + f'  {os.path.relpath(os.path.abspath(src_), os.path.dirname(os.path.abspath(__file__)))}\n')
+ with open(P('fixups.tsv'), 'w') as f:
+     f.write(f'# PATCH_OFF\t{PATCH_OFF:#x}\n# KEY_PAGE_OFF\t{KEY_PAGE_OFF:#x}\n# KEY_PAGE_SIZE\t0x4000\n# TEXT_END\t{TEXT_END:#x}\n# RO_OFF\t{RO_OFF:#x}\n# DATA_OFF\t{DATA_OFF:#x}\n')
+     if FAR: f.write(f'# IMAGE_SIZE\t{IMAGE_SIZE:#x}\n# FILE_IMAGE_LEN\t{FILE_IMAGE_LEN:#x}\n')   # patch area before the base (negative PATCH_OFF): whole image size, length of the image part of the file
+     if TWO: f.write(f'# BACK_OFF\t{BACK_OFF:#x}\n# BACK_LEN\t{BACK_LEN:#x}\n')   # the back patch area (TWO): its offset in the image, and its length, the last bytes of the file
+     for k in KEY_INDEX: f.write(f'# KEY_{k}_IDX\t{KEY_INDEX[k]}\n')
+     if FS_STATE_OFF: f.write(f'# FPS_STATE_OFF\t{FS_STATE_OFF:#x}\n')   # frame step state page (FRAME_STEP): the loader writes the target fps there
+-    elif SW_STATE_OFF and (FS_ENV or INTERVAL_FLOOR): f.write(f'# SWITCH_STATE_OFF\t{SW_STATE_OFF:#x}\n')   # the switch page of a main without a frame step: game switches and the interval floor only
++    elif SW_STATE_OFF and (FS_ENV or INTERVAL_FLOOR or CHEAT_SW): f.write(f'# SWITCH_STATE_OFF\t{SW_STATE_OFF:#x}\n')   # the switch page of a main without a frame step: game switches and the interval floor only
++    if CHEAT_SW: f.write(f'# CHEAT_SW_OFF\t{(FS_STATE_OFF or SW_STATE_OFF) + CHEAT_SW[0]:#x}\n# CHEAT_SW_N\t{CHEAT_SW[1]:#x}\n')   # the built-in cheats' words, in the image
+     if INTERVAL_FLOOR: f.write(f'# INTERVAL_FLOOR\t{INTERVAL_FLOOR_WORD:#x}\n')   # the host writes the floor there (hle_nvn.c interval_floor_tick)
+     if UE_CALLS: f.write(f'# UE_MALLOC_VT\t{UE_VT:#x}\n# UE_MALLOC_SLOT\t{UE_SLOT:#x}\n')   # Unreal's FMallocBinned3 (ue_malloc.py): its vtable and the slot of its name getter, which names the slot layout
+     if FPS_TARGET_PTR is not None: f.write(f'# FPS_TARGET_PTR\t{FPS_TARGET_PTR:#x}\n# FPS_TARGET_FIELD\t{FPS_TARGET_FIELD:#x}\n')   # a target frame rate the game steps by (fps_target.py)
+diff --git a/dm/tools/tests/test_global_memory.py b/dm/tools/tests/test_global_memory.py
+index 861da423..ac30324a 100644
+--- a/dm/tools/tests/test_global_memory.py
++++ b/dm/tools/tests/test_global_memory.py
+@@ -197,6 +197,28 @@ class GlobalMemory(unittest.TestCase):
+             bad = [f'word {i}: {g:#x}, want {w:#x}' for i, (g, w) in enumerate(zip(got, want)) if g != w]
+             self.assertEqual((len(got), bad), (1024, []))
+ 
++    def test_row_offset_from_constant_buffer(self):
++        """LDG from a storage buffer's address plus a row number from another constant buffer, row << 4 (16-byte rows): the offset keeps its shift. The handle form of a bindless constant
++        buffer (handle << 4) looks the same, and the row was taken for one: the read went to byte `row`, not 16 * row (EA SPORTS FC 27's skinning shaders)"""
++        base = encoder()
++        def ldc(r, off, slot=0): return base('Ldc') | (4 << 48) | (slot << 36) | (off << 20) | (7 << 16) | (255 << 8) | r
++        ops = [ldc(2, 0x140), ldc(3, 0x144), ldc(10, 0, slot=3), base('Mov32i') | (4 << 20) | (7 << 16) | (15 << 12) | 11,
++               base('Shl') | (11 << 20) | (7 << 16) | (10 << 8) | 10,
++               base('Iadd') | (1 << 47) | (10 << 20) | (7 << 16) | (2 << 8) | 2, base('Iadd') | (1 << 43) | (255 << 20) | (7 << 16) | (3 << 8) | 3,
++               base('Ldg') | (4 << 48) | (1 << 45) | (7 << 16) | (2 << 8) | 4,
++               ldc(8, 0x140), ldc(9, 0x144), base('Stg') | (4 << 48) | (1 << 45) | (0x20 << 20) | (7 << 16) | (8 << 8) | 4, base('Exit') | (7 << 16) | 15]
++        words = []
++        for i, o in enumerate(ops): words += [0, o] if i % 3 == 0 else [o]
++        with tempfile.TemporaryDirectory(prefix='dm-global-row-') as tmp:
++            work = Path(tmp)
++            result = self.translate(work, 'row', struct.pack('<%dQ' % len(words), *words))
++            self.assertEqual(result.returncode, 0, result.stderr)
++            res = json.loads((work / 'row.res.json').read_text())
++            self.assertEqual({(b['cb_slot'], b['cb_offset']) for b in res['sbufs']}, {(0, 0x140 // 4)}, res['sbufs'])
++            msl = work / 'row.metal'
++            subprocess.run([str(SPIRV_CROSS), *XC, str(work / 'row.spv'), '--output', str(msl)], check=True)
++            self.assertRegex(msl.read_text(), r'cp_c3\)\._m0\[0\]\.x\) << 4')
++
+     def test_unsupported_cas_forms_fail(self):
+         # The 64-bit form, bits 50..51 set, an odd Rb and RZ: no compiled form has them, so translation stops rather than guess
+         with tempfile.TemporaryDirectory(prefix='dm-global-cas-reject-') as tmp:
+diff --git a/dm/tools/tests/test_jump_copies.py b/dm/tools/tests/test_jump_copies.py
+index 38064dbe..5acf728e 100644
+--- a/dm/tools/tests/test_jump_copies.py
++++ b/dm/tools/tests/test_jump_copies.py
+@@ -22,7 +22,7 @@ tree = ast.parse((TOOLS / 'patch_nso.py').read_text())
+ IMG = bytearray(0x5000); tabjumps = {}; jumps = {}   # the globals the recognizers read: the module image and the jump tables resolved so far in the function
+ scope = {'re': re, 'struct': struct, 'ARM64_OP_IMM': ARM64_OP_IMM, 'IMG': IMG, 'tabjumps': tabjumps, 'jumps': jumps}
+ scope.update(CS_GRP_JUMP=CS_GRP_JUMP, CS_GRP_CALL=CS_GRP_CALL, CS_GRP_RET=CS_GRP_RET, CS_GRP_INT=CS_GRP_INT, CS_GRP_IRET=CS_GRP_IRET)
+-exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('num', 'written_w', 'writes_reg', 'null_base', 'writes_reg_any', 'half_count', 'copied_base', 'table_base', 'table_cands', 'forward_table_base', 'guarded_count', 'check_before_copy', 'jump_offsets', 'jump_adr_offsets', 'jump_masked_pred', 'guarded_run', 'jump_guarded_tail', 'jump_guarded_cfg')], type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), scope)
++exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('num', 'written_w', 'writes_reg', 'null_base', 'writes_reg_any', 'half_count', 'copied_base', 'table_base', 'table_cands', 'forward_table_base', 'guarded_count', 'check_before_copy', 'copy_then_check', 'jump_offsets', 'jump_adr_offsets', 'jump_masked_pred', 'guarded_run', 'jump_guarded_tail', 'jump_guarded_cfg')], type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), scope)
+ 
+ 
+ def mov(dst, src, wide=True): return (0xaa0003e0 if wide else 0x2a0003e0) | src << 16 | dst
+diff --git a/dm/tools/tests/test_mod_layout.py b/dm/tools/tests/test_mod_layout.py
+new file mode 100644
+index 00000000..d28e6eea
+--- /dev/null
++++ b/dm/tools/tests/test_mod_layout.py
+@@ -0,0 +1,215 @@
++"""mod_layout: any NSO or NRO whose writable data shares the code's 16 KB page gets data moved up in patch_nso.py, with references to and from the moved part following it
++(FINAL FANTASY VIII Remastered's Math.nro: text, ro and data of 4 KB each). Images here are built by hand."""
++import os
++from pathlib import Path
++import struct
++import subprocess
++import sys
++import tempfile
++import unittest
++
++TOOLS = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(TOOLS))
++import mod_layout   # noqa: E402
++import nso   # noqa: E402
++import nso_code   # noqa: E402
++from nso_asm import ADRP   # noqa: E402
++
++RET = 0xd65f03c0
++RO, DATA, SIZE = 0x1000, 0x2000, 0x3000
++MOD0, DYN, EHH, EHF, RELA, SYMTAB, STRTAB, LIT = 0x1040, 0x2008, 0x1600, 0x1700, 0x1100, 0x1200, 0x1300, 0x1500
++FN = 0x80
++
++
++def adr(d, pc, to): imm = (to - pc) & 0x1FFFFF; return 0x10000000 | (imm & 3) << 29 | (imm >> 2) << 5 | d
++def ldr_lit(t, pc, to): return 0x58000000 | (((to - pc) >> 2) & 0x7FFFF) << 5 | t
++
++
++def math_nro():
++    out = bytearray(SIZE)
++    out[0x10:0x14] = b'NRO0'
++    struct.pack_into('<I', out, 4, MOD0)
++    struct.pack_into('<II', out, 0x18, SIZE, 0)
++    struct.pack_into('<6I', out, 0x20, 0, RO, RO, DATA - RO, DATA, SIZE - DATA)
++    # a function reaching ro and data, a text adrp, an in-text literal load to an inline pool whose word mimics adrp into ro, and an unallocated 0xDC word
++    pool = FN + 0x20
++    code = [ADRP(0, FN, 0x2100), ldr_lit(1, FN + 4, LIT), adr(2, FN + 8, 0x2100), ldr_lit(3, FN + 12, 0x2100),
++            ldr_lit(4, FN + 16, pool), RET, 0xDC000000, 0, ADRP(5, pool, 0x2100), 0]
++    struct.pack_into(f'<{len(code)}I', out, FN, *code)
++    # MOD0 in ro: dynamic, bss start / end, eh_frame_hdr start / end, module object
++    out[MOD0:MOD0 + 4] = b'MOD0'
++    struct.pack_into('<6i', out, MOD0 + 4, DYN - MOD0, SIZE - MOD0, SIZE - MOD0, EHH - MOD0, EHH + 20 - MOD0, 0x2200 - MOD0)
++    for i, (tag, v) in enumerate(((7, RELA), (8, 48), (9, 24), (6, SYMTAB), (5, STRTAB), (10, 12), (12, FN), (0, 0))):
++        struct.pack_into('<qQ', out, DYN + 16 * i, tag, v)
++    struct.pack_into('<QQq', out, RELA, 0x2100, 1027, FN)        # RELATIVE to text: stays
++    struct.pack_into('<QQq', out, RELA + 24, 0x2108, 1027, LIT)  # RELATIVE to ro: addend stays
++    struct.pack_into('<IBBHQQ', out, SYMTAB + 24, 1, 0x11, 0, 1, 0x2100, 8)   # data symbol: moves
++    struct.pack_into('<IBBHQQ', out, SYMTAB + 48, 3, 0x12, 0, 1, FN, 24)      # function symbol: stays
++    struct.pack_into('<IBBHQQ', out, SYMTAB + 72, 5, 0x16, 0, 1, 0x2800, 8)   # STT_TLS symbol (>= data): must stay
++    out[STRTAB:STRTAB + 12] = b'\0d\0f\0t\0\0\0\0\0\0'
++    # .eh_frame_hdr (pcrel eh_frame pointer, datarel table) and one zR CIE + FDE for the function
++    out[EHH:EHH + 4] = bytes((1, 0x1b, 3, 0x3b))
++    struct.pack_into('<iI', out, EHH + 4, EHF - (EHH + 4), 1)
++    struct.pack_into('<ii', out, EHH + 12, FN - EHH, EHF + 20 - EHH)
++    struct.pack_into('<II', out, EHF, 16, 0)
++    out[EHF + 8:EHF + 17] = b'\x01zR\0\x04\x78\x1e\x01\x1b'
++    struct.pack_into('<IIiIB', out, EHF + 20, 16, EHF + 24 - EHF, FN - (EHF + 28), 24, 0)
++    return out
++
++
++def pack_nso(text, ro, data, ro_off=None, data_off=None, bss=0):
++    """Build an uncompressed NSO0 file from text, ro and data segments."""
++    ro_off = len(text) if ro_off is None else ro_off
++    data_off = ro_off + len(ro) if data_off is None else data_off
++    hdr = bytearray(0x100)
++    hdr[:4] = b'NSO0'
++    fo_t, fo_r, fo_d = 0x100, 0x100 + len(text), 0x100 + len(text) + len(ro)
++    struct.pack_into('<III', hdr, 0x10, fo_t, 0, len(text))
++    struct.pack_into('<III', hdr, 0x20, fo_r, ro_off, len(ro))
++    struct.pack_into('<IIII', hdr, 0x30, fo_d, data_off, len(data), bss)
++    struct.pack_into('<III', hdr, 0x60, len(text), len(ro), len(data))
++    return bytes(hdr) + bytes(text) + bytes(ro) + bytes(data)
++
++
++def small_nso():
++    """An NSO with text=0x11000, ro=0x1000, data=0x1000 (data at 0x12000 < 0x14000), MOD0 in text, .eh_frame_hdr and DT_RELR."""
++    tsz, ro, do, end = 0x11000, 0x11000, 0x12000, 0x13000
++    m0, fn = 0x40, 0x100
++    dyn, relr, symtab, strtab, ehh, ehf = do + 0x10, ro + 0x100, ro + 0x200, ro + 0x300, ro + 0x400, ro + 0x500
++    slot0, slot2 = do + 0x200, do + 0x210
++    img = bytearray(end)
++    struct.pack_into('<I', img, 4, m0)
++    img[m0:m0 + 4] = b'MOD0'
++    struct.pack_into('<6i', img, m0 + 4, dyn - m0, end - m0, end + 0x1000 - m0, ehh - m0, ehh + 20 - m0, do + 0x300 - m0)
++    struct.pack_into('<3I', img, fn, ADRP(0, fn, slot0), adr(1, fn + 4, ro + 0x20), RET)
++    for i, (tag, v) in enumerate(((36, relr), (35, 16), (6, symtab), (5, strtab), (10, 8), (0, 0))):
++        struct.pack_into('<qQ', img, dyn + 16 * i, tag, v)
++    # DT_RELR: slot0 (start) + bitmap bit 2 -> slot0 + 16 = slot2
++    struct.pack_into('<QQ', img, relr, slot0, (1 << 2) | 1)
++    struct.pack_into('<Q', img, slot0, fn)          # points into text: stays
++    struct.pack_into('<Q', img, slot2, slot0)       # points into data: moves
++    struct.pack_into('<IBBHQQ', img, symtab + 24, 1, 0x11, 0, 1, slot0, 8)
++    img[strtab:strtab + 8] = b'\0g\0\0\0\0\0\0'
++    img[ehh:ehh + 4] = bytes((1, 0x1b, 3, 0x3b))
++    struct.pack_into('<iI', img, ehh + 4, ehf - (ehh + 4), 1)
++    struct.pack_into('<ii', img, ehh + 12, fn - ehh, ehf + 20 - ehh)
++    struct.pack_into('<II', img, ehf, 16, 0)
++    img[ehf + 8:ehf + 17] = b'\x01zR\0\x04\x78\x1e\x01\x1b'
++    struct.pack_into('<IIiIB', img, ehf + 20, 16, ehf + 24 - ehf, fn - (ehf + 28), 12, 0)
++    return pack_nso(img[:tsz], img[ro:do], img[do:end], ro_off=ro, data_off=do, bss=0x1000), (tsz, ro, do, m0, fn, dyn, relr, slot0, slot2)
++
++
++class Layout(unittest.TestCase):
++    def setUp(self):
++        self.old_bytes = bytes(math_nro())
++        self.old_mod = nso.load(self.old_bytes, 'Math')
++        self.new_mod, self.D, _ = mod_layout.relayout_module(self.old_mod)
++
++    def test_data_on_its_own_16k_page(self):
++        self.assertEqual(self.D, 0x2000)
++        self.assertEqual(self.new_mod.segments, ((0, 0x1000), (RO, 0x3000), (0x4000, 0x1000)))
++        self.assertEqual(self.new_mod.image[DATA:DATA + self.D], bytes(self.D))
++        # The embedded NRO header stays self-consistent and loadable by nso.load()
++        reloaded = nso.load(bytes(self.new_mod.image), 'Math')
++        self.assertEqual(reloaded, self.new_mod)
++        self.assertEqual(mod_layout.relayout_module(self.new_mod)[1], 0)
++
++    def test_code_references_and_inline_pool(self):
++        D = self.D
++        pool = FN + 0x20
++        got = struct.unpack_from('<10I', self.new_mod.image, FN)
++        self.assertEqual(got[:6], (ADRP(0, FN, 0x2100 + D), ldr_lit(1, FN + 4, LIT), adr(2, FN + 8, 0x2100 + D),
++                                   ldr_lit(3, FN + 12, 0x2100 + D), ldr_lit(4, FN + 16, pool), RET))
++        self.assertEqual(got[6], 0xDC000000)              # unallocated opc=3 V=1 untouched
++        self.assertEqual(got[8], ADRP(5, pool, 0x2100))   # inline literal pool word untouched
++
++    def test_tables_and_tls_symbol(self):
++        D, n = self.D, self.new_mod.image
++        m0 = struct.unpack_from('<I', n, 4)[0]
++        self.assertEqual(m0, MOD0)
++        self.assertEqual(struct.unpack_from('<i', n, m0 + 4)[0], DYN + D - MOD0)
++        tags = dict(struct.unpack_from('<qQ', n, DYN + D + 16 * i) for i in range(7))
++        self.assertEqual((tags[7], tags[6], tags[5], tags[12]), (RELA, SYMTAB, STRTAB, FN))
++        self.assertEqual(struct.unpack_from('<QQq', n, RELA), (0x2100 + D, 1027, FN))
++        self.assertEqual(struct.unpack_from('<QQq', n, RELA + 24), (0x2108 + D, 1027, LIT))
++        self.assertEqual(struct.unpack_from('<Q', n, SYMTAB + 24 + 8)[0], 0x2100 + D)
++        self.assertEqual(struct.unpack_from('<Q', n, SYMTAB + 48 + 8)[0], FN)
++        self.assertEqual(struct.unpack_from('<Q', n, SYMTAB + 72 + 8)[0], 0x2800)   # STT_TLS stays
++        self.assertEqual(n[EHH:EHF + 40], self.old_bytes[EHH:EHF + 40])
++        self.assertEqual(nso_code.fde_ranges(bytearray(n)), nso_code.fde_ranges(bytearray(self.old_bytes)))
++        self.assertEqual(nso_code.fde_ranges(bytearray(n)), [(FN, FN + 24)])
++
++    def test_nso_mod0_in_text_and_relr(self):
++        raw, (tsz, ro, do, m0, fn, dyn, relr, slot0, slot2) = small_nso()
++        mod = nso.load(raw, 'small')
++        out, D, _ = mod_layout.relayout_module(mod)
++        self.assertEqual(D, 0x2000)
++        self.assertEqual(out.segments, ((0, tsz), (ro, 0x1000), (do + D, 0x1000)))
++        self.assertEqual(struct.unpack_from('<I', out.image, 4)[0], m0)   # MOD0 in text stays
++        self.assertEqual(struct.unpack_from('<i', out.image, m0 + 4)[0], dyn + D - m0)   # MOD0 -> dynamic shifts
++        self.assertEqual(struct.unpack_from('<2I', out.image, fn), (ADRP(0, fn, slot0 + D), adr(1, fn + 4, ro + 0x20)))
++        self.assertEqual(struct.unpack_from('<QQ', out.image, relr), (slot0 + D, (1 << 2) | 1))
++        self.assertEqual(struct.unpack_from('<Q', out.image, slot0 + D)[0], fn)
++        self.assertEqual(struct.unpack_from('<Q', out.image, slot2 + D)[0], slot0 + D)
++
++    def test_eh_frame_empty_aug_lsda_lpstart_and_omitted_table(self):
++        d = bytearray(math_nro())
++        eh_frame, lsda, cfi_magic = 0x2700, 0x2800, 0xCAFEBABE
++        # Header: penc=0x1b (pcrel sdata4), cenc=0x0b (sdata4), tenc=0xff (omitted search table)
++        d[EHH:EHH + 4] = bytes((1, 0x1b, 0x0b, 0xff))
++        struct.pack_into('<ii', d, EHH + 4, eh_frame - (EHH + 4), 2)
++        # CIE: zPLR (P=0x1b pcrel to FN, L=0x1b pcrel, R=0x1b pcrel)
++        cie_body = bytearray(b'\x01zPLR\0\x04\x78\x1e')
++        aug_data = bytearray([0x1b]) + struct.pack('<i', FN - (eh_frame + 8 + len(cie_body) + 2)) + bytes([0x1b, 0x1b])
++        cie_body += bytes([len(aug_data)]) + aug_data
++        while (len(cie_body) + 4) % 4: cie_body.append(0)
++        struct.pack_into('<II', d, eh_frame, len(cie_body) + 4, 0)
++        d[eh_frame + 8:eh_frame + 8 + len(cie_body)] = cie_body
++        # FDE 1: aug_len=0 followed by CFI magic (must NOT be touched)
++        fde1 = eh_frame + 8 + len(cie_body)
++        struct.pack_into('<IIiIBI', d, fde1, 20, fde1 + 4 - eh_frame, FN - (fde1 + 8), 12, 0, cfi_magic)
++        # FDE 2: aug_len=4 pointing to LSDA with lpe=0x1b (pcrel lpstart -> FN)
++        fde2 = fde1 + 24
++        struct.pack_into('<IIiIBi', d, fde2, 20, fde2 + 4 - eh_frame, FN + 12 - (fde2 + 8), 12, 4, lsda - (fde2 + 17))
++        struct.pack_into('<I', d, fde2 + 24, 0)
++        d[lsda] = 0x1b
++        struct.pack_into('<i', d, lsda + 1, FN - (lsda + 1))
++
++        out, D, _ = mod_layout.relayout_module(nso.load(bytes(d), 'eh'))
++        self.assertEqual(D, 0x2000)
++        self.assertEqual(struct.unpack_from('<i', out.image, EHH + 4)[0], eh_frame + D - (EHH + 4))
++        # FDE 1 CFI magic preserved; FDE 1 pc_begin moved by -D; LSDA lpstart moved by -D
++        self.assertEqual(struct.unpack_from('<I', out.image, fde1 + D + 17)[0], cfi_magic)
++        self.assertEqual(struct.unpack_from('<i', out.image, fde1 + D + 8)[0], FN - (fde1 + D + 8))
++        self.assertEqual(struct.unpack_from('<i', out.image, lsda + D + 1)[0], FN - (lsda + D + 1))
++
++    def test_fitting_module_unchanged(self):
++        ok = bytearray(0x5000); ok[0x10:0x14] = b'NRO0'
++        struct.pack_into('<II', ok, 0x18, 0x5000, 0)
++        struct.pack_into('<6I', ok, 0x20, 0, 0x2000, 0x2000, 0x2000, 0x4000, 0x1000)
++        mod = nso.load(bytes(ok), 'ok')
++        self.assertEqual(mod_layout.relayout_module(mod), (mod, 0, []))
++
++    def test_patch_nso_end_to_end_nro_and_nso(self):
++        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
++        root = Path(tmp.name)
++        nro_path = root / 'nro0.nro'; nro_path.write_bytes(self.old_bytes)
++        nso_raw, _ = small_nso()
++        nso_path = root / 'subsdk9'; nso_path.write_bytes(nso_raw)
++        env = dict(os.environ, DM_GAME='01008B900DC0A000', DM_REWRITE_J='1')
++        for path, name, exp_te, exp_ro, exp_do in ((nro_path, 'nro0', 0x1000, 0x1000, 0x4000),
++                                                   (nso_path, 'subsdk9', 0x11000, 0x11000, 0x14000)):
++            out_dir = root / f'out_{name}'; out_dir.mkdir()
++            p = subprocess.run([sys.executable, str(TOOLS / 'patch_nso.py'), str(path), str(out_dir), name],
++                               env=env, capture_output=True, text=True)
++            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
++            hdr = dict(ln[2:].split() for ln in (out_dir / f'{name}.fixups.tsv').read_text().splitlines() if ln.startswith('# '))
++            self.assertEqual((int(hdr['TEXT_END'], 16), int(hdr['RO_OFF'], 16), int(hdr['DATA_OFF'], 16)), (exp_te, exp_ro, exp_do))
++            self.assertGreaterEqual(exp_do, (exp_te + 0x3FFF) & ~0x3FFF)
++            if name == 'nro0':
++                self.assertEqual(nro_path.read_bytes(), self.old_bytes)   # on-disk NRO untouched
++                patched = (out_dir / 'nro0.patched.bin').read_bytes()
++                self.assertEqual(struct.unpack_from('<I', patched, 0x30)[0], exp_do)
++
++
++if __name__ == '__main__': unittest.main()
+diff --git a/dm/tools/unity_bucket.py b/dm/tools/unity_bucket.py
+index 4fdf792a..23a77def 100644
+--- a/dm/tools/unity_bucket.py
++++ b/dm/tools/unity_bucket.py
+@@ -16,9 +16,20 @@ CAP = 256 << 20   # the reservation an iPhone's alias region can spare for it
+ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+ from ue_cvar import adrp_page, is_adrp, add_imm, writes
+ 
+-def movz32(u):   # mov wD, #imm (movz, 32-bit): (d, value), or None
+-    if (u & 0xFF800000) != 0x52800000: return None
+-    return u & 31, ((u >> 5) & 0xFFFF) << (16 * ((u >> 21) & 3))
++def movz32(u):   # mov wD, #imm (32-bit): (d, value), or None. movz, or orr wD, wzr, #bitmask: the older compiler of Subnautica: Below Zero 1.0 (main e7ac4d90…) loads all four sizes that way
++    if (u & 0xFF800000) == 0x52800000: return u & 31, ((u >> 5) & 0xFFFF) << (16 * ((u >> 21) & 3))
++    if (u & 0xFFC003E0) != 0x320003E0: return None   # orr (immediate), 32-bit, N=0, Rn=wzr
++    immr, imms = (u >> 16) & 63, (u >> 10) & 63
++    n = 5
++    while n > 0 and imms >> n & 1: n -= 1   # the element size: the highest clear bit of imms (N=0)
++    if n == 0: return None
++    esize = 1 << n; ones = (imms & (esize - 1)) + 1
++    if ones == esize: return None
++    e = (1 << ones) - 1; r = immr & (esize - 1)
++    e = ((e >> r) | (e << (esize - r))) & ((1 << esize) - 1)
++    v = 0
++    for i in range(0, 32, esize): v |= e << i
++    return u & 31, v
+ 
+ def find(img, text_end, ro_off, data_off):
+     """((offset, original bytes hex, new bytes hex, reason) of the cut, or None, reason); the reason starts '[RED] ' when the setup is there but not read"""
+diff --git a/docs/agents/game-patches.md b/docs/agents/game-patches.md
+index 2a5333a9..3d00d169 100644
+--- a/docs/agents/game-patches.md
++++ b/docs/agents/game-patches.md
+@@ -128,7 +128,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
+ | [Fire Emblem: Three Houses](#fire-emblem-three-houses) | 7 | 0 | 0 | 0 | 0 | `build` → `game` |
+ | [GRIME II](#grime-ii) | 0 | 0 | 2 | 0 | 0 | `build` → `game` |
+ | [Hades II](#hades-ii) | 0 | 0 | 1 | 0 | 0 | `game` |
+-| [Hyrule Warriors: Age of Calamity](#hyrule-warriors-age-of-calamity) | 0 | 0 | 10 | 0 | 0 | `game`, `build` → `game` |
++| [Hyrule Warriors: Age of Calamity](#hyrule-warriors-age-of-calamity) | 0 | 0 | 35 | 0 | 0 | `game`, `build` → `game` |
+ | [Kirby's Dream Buffet](#kirbys-dream-buffet) | 0 | 0 | 1 | 0 | 0 | `game` |
+ | [LEGO® MARVEL Super Heroes](#lego-marvel-super-heroes) | 0 | 0 | 0 | 1 | 0 | `game` |
+ | [Luigi's Mansion 3](#luigis-mansion-3) | 0 | 0 | 7 | 0 | 1 | `build` → `game` ×3, `build` → `engine` |
+@@ -154,10 +154,10 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
+ | [Super Smash Bros. Ultimate](#super-smash-bros-ultimate) | 11 | 0 | 3 | 1 | 0 | `game`, `build` → `game` |
+ | [Taiko Risshiden V DX](#taiko-risshiden-v-dx) | 1 | 0 | 0 | 2 | 0 | `game` |
+ | [Tetris® Effect: Connected](#tetris-effect-connected) | 0 | 0 | 1 | 0 | 0 | `build` → `game` |
+-| [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 7 | 0 | 54 | 0 | 1 | `build` → `game` ×10, `build` → `host` |
++| [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 7 | 0 | 91 | 0 | 1 | `build` → `game` ×10, `build` → `host` |
+ | [The Legend of Zelda: Link's Awakening](#the-legend-of-zelda-links-awakening) | 1 | 0 | 0 | 0 | 0 | `build` → `game` |
+ | [The Legend of Zelda: Ocarina of Time](#the-legend-of-zelda-ocarina-of-time) | 0 | 0 | 6 | 0 | 0 | `game` ×2, `build` → `game` ×4 |
+-| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 9 | 0 | 1 | `game`, `build` → `game` ×2, `build` → `host` |
++| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 84 | 0 | 1 | `game`, `build` → `game` ×2, `build` → `host` |
+ | [Tomodachi Life: Living the Dream](#tomodachi-life-living-the-dream) | 0 | 0 | 1 | 0 | 0 | `game` |
+ | [Uncharted Waters IV with Power-Up Kit HD Version](#uncharted-waters-iv-with-power-up-kit-hd-version) | 0 | 0 | 3 | 0 | 0 | `game` |
+ | [Wargroove](#wargroove) | 1 | 0 | 0 | 0 | 0 | `build` → `engine` |
+@@ -475,6 +475,31 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
+   - frame step `+0x8d94b0`: KTGL device config present interval: 1 above a 30 fps cap, else the game's 2 (state page target fps)
+   - frame step `+0x166dab4`: KIDS frame task: fps and the frame-rate block = the cap, vsyncs per update marked; device frame rate 59.94 / vsyncs (state page target fps; 0 = the game's 30)
+   - frame step `+0x166dc60`: KIDS frame task: the frame-rate object's steps × its fps × vsyncs per update / 60 (state page target fps; 0 = as the game sets them)
++  - stub `+0x125c4`: cheat switch: Player 1 Takes No Damage (off: the game's own instruction)
++  - stub `+0x12a58`: cheat switch: Attack Damage 31x (off: the game's own instruction)
++  - stub `+0xaec04`: cheat switch: Hit Anywhere (off: the game's own instruction)
++  - stub `+0xcafa0`: cheat switch: Attack Speed 10x, Attack Speed 3x, Attack Speed 2x (off: the game's own instruction)
++  - stub `+0x16fa2c`: cheat switch: Movement Speed 3x, Movement Speed 2x, Movement Speed 1.5x (off: the game's own instruction)
++  - stub `+0x16fabc`: cheat switch: Movement Speed 3x, Movement Speed 2x, Movement Speed 1.5x (off: the game's own instruction)
++  - stub `+0x16fb4c`: cheat switch: Movement Speed 3x, Movement Speed 2x, Movement Speed 1.5x (off: the game's own instruction)
++  - stub `+0x16fbdc`: cheat switch: Movement Speed 3x, Movement Speed 2x, Movement Speed 1.5x (off: the game's own instruction)
++  - stub `+0x6b49bc`: cheat switch: Each KO Counts 20x, Each KO Counts 10x, Each KO Counts 5x (off: the game's own instruction)
++  - stub `+0x6b49c4`: cheat switch: Each KO Counts 20x, Each KO Counts 10x, Each KO Counts 5x (off: the game's own instruction)
++  - stub `+0x6b49d0`: cheat switch: Each KO Counts 20x, Each KO Counts 10x, Each KO Counts 5x (off: the game's own instruction)
++  - stub `+0x6b49d8`: cheat switch: Each KO Counts 20x, Each KO Counts 10x, Each KO Counts 5x (off: the game's own instruction)
++  - stub `+0x6b6948`: cheat switch: Experience 30x, Experience 16x, Experience 8x, Experience 4x (off: the game's own instruction)
++  - stub `+0xa57870`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xa5b310`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xc61924`: cheat switch: Shop Stock Always Full (off: the game's own instruction)
++  - stub `+0xc61a7c`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xc67fb8`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xc6af40`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xc778bc`: cheat switch: Selling Adds Items Instead of Taking Them (off: the game's own instruction)
++  - stub `+0xca695c`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xcb4580`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xcbbfd4`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xcc8298`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
++  - stub `+0xd0ad44`: cheat switch: Rupees Never Decrease (off: the game's own instruction)
+ - **function-matched frame step** (`main` of builds without FRAME_STEP): 60 fps frame step: the KIDS frame task, frame-rate block and event cutscene counters: a function of 0x1078 bytes, `+0x134`, `+0x2e0` in it; nnMain, a function of 0x3a40 bytes, `+0x1e60` in it; scene update, a function of 0xb88 bytes, `+0x86c`, `+0x890` in it; frame-rate block writer, a function of 0x7c bytes,  in it
+ 
+ ### Kirby's Dream Buffet
+@@ -607,7 +632,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
+   - cut `+0x9bf4d4`: dynamic resolution: optimal frame cost 32.01 -> 16.005 ms at 60 fps (second load)
+   - cut `+0x9bf4f8`: dynamic resolution: good frame cost 30 -> 15 ms at 60 fps
+   - launcher capabilities: DYNAMIC_RESOLUTION
+-  - host [hle_fpslock.c:80](../../dm/host/hle_fpslock.c#L80): frame interval and dynamic-resolution floor
++  - host [hle_fpslock.c:85](../../dm/host/hle_fpslock.c#L85): frame interval and dynamic-resolution floor
+ 
+ ### NieR:Automata The End of YoRHa Edition (0100B8E016F76000)
+ 
+@@ -626,7 +651,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
+   - cut `+0x9c08e8`: dynamic resolution lower bound follows the selected preset
+   - cut `+0x9c08f4`: dynamic resolution lower bound follows the selected preset
+   - launcher capabilities: DYNAMIC_RESOLUTION
+-  - host [hle_fpslock.c:81](../../dm/host/hle_fpslock.c#L81): frame interval and dynamic-resolution floor
++  - host [hle_fpslock.c:86](../../dm/host/hle_fpslock.c#L86): frame interval and dynamic-resolution floor
+ 
+ ### Ori and the Will of the Wisps
+ 
+@@ -878,7 +903,45 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
+ 
+   - render scale stub (the launcher offers DM_RENDER_SCALE)
+   - launcher capabilities: CAMERA_ASPECT
+-  - host [loader.c:565](../../dm/host/loader.c#L565): build check
++  - host [loader.c:571](../../dm/host/loader.c#L571): build check
++- **unregistered build** `8e9978d5…` ([patches.py:767](../../dm/games/01007EF00011E000/patches.py#L767))
++  - stub `+0xd76ec`: cheat switch: Master Cycle Uses No Fuel (off: the game's own instruction)
++  - stub `+0x2a6f88`: cheat switch: Infinite Horse Boosts (off: the game's own instruction)
++  - stub `+0x31ce84`: cheat switch: Selling and Holding Uses No Items (off: the game's own instruction)
++  - stub `+0xb596d0`: cheat switch: Unlimited Amiibo Use (off: the game's own instruction)
++  - stub `+0xb98390`: cheat switch: No Cooldown: Bomb Runes (off: the game's own instruction)
++  - stub `+0xb98458`: cheat switch: No Cooldown: Bomb Runes (off: the game's own instruction)
++  - stub `+0xba8130`: cheat switch: No Cooldown: Stasis (off: the game's own instruction)
++  - stub `+0xba8178`: cheat switch: Stasis Lasts Until D-Pad Down, Stasis Lasts Until D-Pad Down (off: the game's own instruction)
++  - stub `+0xca8ab0`: cheat switch: Weapons Never Break (off: the game's own instruction)
++  - stub `+0xe37888`: cheat switch: Master Cycle Always Full (off: the game's own instruction)
++  - stub `+0xe6bfd8`: cheat switch: Level 3 Sword Spin Always (off: the game's own instruction)
++  - stub `+0xec830c`: cheat switch: Infinite Revali's Gale (off: the game's own instruction)
++  - stub `+0xf1c2b8`: cheat switch: Pull the Master Sword With Any Hearts (off: the game's own instruction)
++  - stub `+0xf1c508`: cheat switch: Infinite Health (off: the game's own instruction)
++  - stub `+0xf3cb08`: cheat switch: Mipha's Grace Instant Recharge (off: the game's own instruction)
++  - stub `+0xf4edb0`: cheat switch: No Hot or Cold Weather (off: the game's own instruction)
++  - stub `+0xf4efdc`: cheat switch: Thunderproof (off: the game's own instruction)
++  - stub `+0xf4f020`: cheat switch: Fireproof (off: the game's own instruction)
++  - stub `+0xf4f08c`: cheat switch: Unfreezable (off: the game's own instruction)
++  - stub `+0xf50508`: cheat switch: Zora Armor Skills Always (off: the game's own instruction)
++  - stub `+0xf506e4`: cheat switch: Zora Armor Skills Always (off: the game's own instruction)
++  - stub `+0xf5ac78`: cheat switch: Infinite Urbosa's Fury (off: the game's own instruction)
++  - stub `+0xf5b214`: cheat switch: Infinite Daruk's Protection (off: the game's own instruction)
++  - stub `+0xf6f5dc`: cheat switch: Infinite Health (off: the game's own instruction)
++  - stub `+0xf70024`: cheat switch: Infinite Stamina (off: the game's own instruction)
++  - stub `+0x10bf17c`: cheat switch: Arrows Never Run Out (off: the game's own instruction)
++  - stub `+0x10c4168`: cheat switch: Selling and Holding Uses No Items (off: the game's own instruction)
++  - stub `+0x11bf2a4`: cheat switch: Eating Uses No Meal (not single-item meals) (off: the game's own instruction)
++  - stub `+0x150ab50`: cheat switch: 60 FPS (heavy; films keep their speed) (off: the game's own instruction)
++  - stub `+0x15a99a4`: cheat switch: Perfect Stealth (enemies do not see you) (off: the game's own instruction)
++  - stub `+0x1614954`: cheat switch: 60 FPS (heavy; films keep their speed) (off: the game's own instruction)
++  - stub `+0x1614d84`: cheat switch: 60 FPS (heavy; films keep their speed) (off: the game's own instruction)
++  - stub `+0x1614da4`: cheat switch: 60 FPS (heavy; films keep their speed) (off: the game's own instruction)
++  - stub `+0x1614db0`: cheat switch: 60 FPS (heavy; films keep their speed) (off: the game's own instruction)
++  - stub `+0x1658fb0`: cheat switch: Freeze Time of Day (off: the game's own instruction)
++  - stub `+0x1883468`: cheat switch: Gravity Control (A + X) (off: the game's own instruction)
++  - stub `+0x18834f0`: cheat switch: Speed Boost (hold left stick) (off: the game's own instruction)
+ 
+ ### The Legend of Zelda: Link's Awakening
+ 
+@@ -920,7 +983,82 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
+ - **`build` → `host`**, rendering, kept: only the builds whose camera stubs were checked publish the ratio, checked: t_aspect (loader): key, build gate, Ultrawide and screen conditions, acknowledgement, bounds: Ultrawide's camera: the builds whose camera stubs read and acknowledge the host's ratio (loader.c). The fixups table's CAMERA_ASPECT could say it alone; the build check keeps an older rewrite or another build from being handed a ratio
+ 
+ - **1.4.3 `main`** `277178b7…` ([patches.py:438](../../dm/games/0100F2C0115B6000/patches.py#L438))
+-  - host [loader.c:565](../../dm/host/loader.c#L565): build check
++  - stub `+0x1ae99c`: cheat switch: Sage Powers Without Cooldown (off: the game's own instruction)
++  - stub `+0x1b5b2c`: cheat switch: Sage Powers Without Cooldown (off: the game's own instruction)
++  - stub `+0x2829f4`: cheat switch: Equipment Never Breaks (fire still burns wood) (off: the game's own instruction)
++  - stub `+0x282e58`: cheat switch: Equipment Never Breaks (fire still burns wood) (off: the game's own instruction)
++  - stub `+0x3067f4`: cheat switch: Meal Effects Do Not Run Out (off: the game's own instruction)
++  - stub `+0x31d398`: cheat switch: Infinite Stamina (off: the game's own instruction)
++  - stub `+0x324c14`: cheat switch: No Fire, Heat or Cold (off: the game's own instruction)
++  - stub `+0x335c40`: cheat switch: Damage x30, Damage x10, Damage x4, Damage x2 (off: the game's own instruction)
++  - stub `+0x335ca0`: cheat switch: Damage x30, Damage x10, Damage x4, Damage x2 (off: the game's own instruction)
++  - stub `+0x4407d0`: cheat switch: Infinite Health (off: the game's own instruction)
++  - stub `+0x4414fc`: cheat switch: Ignore Gloom (off: the game's own instruction)
++  - stub `+0x441520`: cheat switch: Ignore Gloom (off: the game's own instruction)
++  - stub `+0x47e09c`: cheat switch: Movement Speed x10 (hold B), Movement Speed x3 (hold B), Movement Speed x2 (hold B) (off: the game's own instruction)
++  - stub `+0x47f7dc`: cheat switch: Climbing Speed x2.5 (off: the game's own instruction)
++  - stub `+0x4c4d14`: cheat switch: Stealth Mode (enemies do not notice you) (off: the game's own instruction)
++  - stub `+0x4cb9bc`: cheat switch: Stealth Mode (enemies do not notice you) (off: the game's own instruction)
++  - stub `+0x6343d0`: cheat switch: Sage Powers Without Cooldown (off: the game's own instruction)
++  - stub `+0x67fcc4`: cheat switch: No Fog (off: the game's own instruction)
++  - stub `+0x68c15c`: cheat switch: Time Runs Fast (hold ZL + right stick right), Time Runs Back (hold ZL + right stick left), Days x4 Longer, Days x3 Longer, Days x2 Longer, Stop Time (off: the game's own instruction)
++  - stub `+0x6e0840`: cheat switch: Infinite Stamina (only for the Master Sword quest) (off: the game's own instruction)
++  - stub `+0x7113d4`: cheat switch: Devices and Autobuild in Shrines (off: the game's own instruction)
++  - stub `+0x72ae28`: cheat switch: No Fire, Heat or Cold (off: the game's own instruction)
++  - stub `+0x72b124`: cheat switch: No Fire, Heat or Cold (off: the game's own instruction)
++  - stub `+0x7362d0`: cheat switch: Show All Shrines and Caves (off: the game's own instruction)
++  - stub `+0x736488`: cheat switch: Show All Caves, Wells and Chasms (off: the game's own instruction)
++  - stub `+0x7364f8`: cheat switch: Show All Caves, Wells and Chasms (off: the game's own instruction)
++  - stub `+0x736614`: cheat switch: Show All Skyview Towers (off: the game's own instruction)
++  - stub `+0x736ce0`: cheat switch: Show All Villages and Stables (off: the game's own instruction)
++  - stub `+0x78251c`: cheat switch: Infinite Battery (off: the game's own instruction)
++  - stub `+0x782568`: cheat switch: Infinite Battery (off: the game's own instruction)
++  - stub `+0x81ad78`: cheat switch: Autobuild Without Zonaite (off: the game's own instruction)
++  - stub `+0x81ae20`: cheat switch: Autobuild Without Zonaite (off: the game's own instruction)
++  - stub `+0xa77b40`: cheat switch: Items You Pick Up Become x999 (off: the game's own instruction)
++  - stub `+0xbd3788`: cheat switch: Jump Higher (off: the game's own instruction)
++  - stub `+0xeccdbc`: cheat switch: Show All Fields and Restaurants (off: the game's own instruction)
++  - stub `+0x1b78cd0`: cheat switch: Infinite Arrows (off: the game's own instruction)
++  - stub `+0x1b7a460`: cheat switch: Faster Weapon Charge (off: the game's own instruction)
++  - stub `+0x1c0ba70`: cheat switch: No Limit of 21 Devices (off: the game's own instruction)
++  - stub `+0x1ccc718`: cheat switch: Zonai Devices Never Vanish (off: the game's own instruction)
++  - stub `+0x1d015fc`: cheat switch: Devices and Autobuild in Shrines (off: the game's own instruction)
++  - stub `+0x1d3c52c`: cheat switch: Autobuild Without Zonaite (off: the game's own instruction)
++  - stub `+0x1d40bf4`: cheat switch: Autobuild Without Zonaite (off: the game's own instruction)
++  - stub `+0x1f87e08`: cheat switch: Unlimited Amiibo Use (off: the game's own instruction)
++  - stub `+0x1fd39cc`: cheat switch: Blood Moon Now (off: the game's own instruction)
++  - stub `+0x20b2a1c`: cheat switch: Infinite Zonai Devices (off: the game's own instruction)
++  - stub `+0x20b3abc`: cheat switch: Infinite Meals (off: the game's own instruction)
++  - stub `+0x20b3b98`: cheat switch: Infinite Meals (off: the game's own instruction)
++  - stub `+0x20f6f10`: cheat switch: Show All Shrines and Caves (off: the game's own instruction)
++  - stub `+0x20f6ff0`: cheat switch: Show All Shrines and Lightroots (off: the game's own instruction)
++  - stub `+0x20f8068`: cheat switch: Show All Temples (off: the game's own instruction)
++  - stub `+0x20f9f9c`: cheat switch: Show All Places Not Visited (off: the game's own instruction)
++  - stub `+0x20fc7a4`: cheat switch: Show All Koroks (zoom in) (off: the game's own instruction)
++  - stub `+0x20fcce4`: cheat switch: Show All Device Dispensers (off: the game's own instruction)
++  - stub `+0x20fd158`: cheat switch: Show All Dragon's Tears (off: the game's own instruction)
++  - stub `+0x20fdc68`: cheat switch: Show All Old Maps (off: the game's own instruction)
++  - stub `+0x20fe2bc`: cheat switch: Show All Great Fairies and Misko's Treasures (off: the game's own instruction)
++  - stub `+0x20fedd4`: cheat switch: Show All Bargainer Statues (off: the game's own instruction)
++  - stub `+0x21569b4`: cheat switch: Travel to All Shrines (from the 1.4.2 list) (off: the game's own instruction)
++  - stub `+0x21569c8`: cheat switch: Travel to All Shrines (from the 1.4.2 list) (off: the game's own instruction)
++  - stub `+0x21569d8`: cheat switch: Travel to All Shrines (from the 1.4.2 list) (off: the game's own instruction)
++  - stub `+0x2156b38`: cheat switch: Travel to All Shrines (from the 1.4.2 list) (off: the game's own instruction)
++  - stub `+0x2156b4c`: cheat switch: Travel to All Shrines (from the 1.4.2 list) (off: the game's own instruction)
++  - stub `+0x215780c`: cheat switch: Travel to All Lightroots (from the 1.4.2 list) (off: the game's own instruction)
++  - stub `+0x215838c`: cheat switch: Travel to All Lightroots (from the 1.4.2 list) (off: the game's own instruction)
++  - stub `+0x2181600`: cheat switch: Devices and Autobuild in Shrines (off: the game's own instruction)
++  - stub `+0x21eca9c`: cheat switch: Equipment Never Breaks (fire still burns wood) (off: the game's own instruction)
++  - stub `+0x233765c`: cheat switch: Infinite Horse Stamina (off: the game's own instruction)
++  - stub `+0x23bbe00`: cheat switch: Faster Bow Charge (off: the game's own instruction)
++  - stub `+0x23bcd2c`: cheat switch: Rapid-Fire Bow (off: the game's own instruction)
++  - stub `+0x23f0864`: cheat switch: Dive Boost (off: the game's own instruction)
++  - stub `+0x23f6448`: cheat switch: Always Run (off: the game's own instruction)
++  - stub `+0x23f9fa0`: cheat switch: Glider Speed x4 (hold A), Glider Speed x3 (hold A), Glider Speed x2 (hold A), Glider Speed x1.5 (hold A) (off: the game's own instruction)
++  - stub `+0x23f9fc0`: cheat switch: Glider Speed x4 (hold A), Glider Speed x3 (hold A), Glider Speed x2 (hold A), Glider Speed x1.5 (hold A) (off: the game's own instruction)
++  - stub `+0x250767c`: cheat switch: Free Shopping (off: the game's own instruction)
++  - stub `+0x2aa1034`: cheat switch: More Time on Mission Timers (hold L3 + R3) (off: the game's own instruction)
++  - host [loader.c:571](../../dm/host/loader.c#L571): build check
+ - **anchored frame step** (`main` of builds without FRAME_STEP): 60 fps frame step and render scale: the one function that calls `_ZN2nn2oe25TryPopNotificationMessageEPj`, its sites checked in each build's code; on the reviewed builds `+0x34`, `+0x4c` in it (frame step: `+0x18`; game step reader 2: `+0x4c`, `+0x58`; menu fade: `+0x130`; swapchain argument: `+0x1a4`; view render size: `+0x9c`, `+0x15c`)
+ 
+ ### Tomodachi Life: Living the Dream
+@@ -1021,6 +1159,14 @@ Applied to the `sdk` of any build without CUTS, found by function fingerprint ([
+ - regions of 4 MB and more aligned to 2 MB, as SDK 20: SDK 12.3.2 (OCTOPATH TRAVELER II), 12.3.9 (Xenoblade Chronicles 3), 13.3.5 (Mario + Rabbids Sparks of Hope), 14.3.0 (Batman: Arkham Knight), 15.3.2 (Paper Mario: The Thousand-Year Door)
+ - regions of 4 MB and more aligned to 2 MB, as SDK 20: SDK 16.2.0 (Sea of Stars), 18.3.2 (Absolum), 18.3.5 (Super Mario Galaxy)
+ 
++## Host rows of builds no profile registers
++
++Dead code unless such a build is run; a candidate for removal, or for a build row in its profile.
++
++- `fb81983a…`: [hle_fpslock.c:66](../../dm/host/hle_fpslock.c#L66): engine frame limit set to fps_target: FIFA frame regulator (a build no profile registers)
++- `a8d4fee1…`: [hle_fpslock.c:69](../../dm/host/hle_fpslock.c#L69): engine frame limit set to fps_target: FIFA frame regulator (a build no profile registers)
++- `a8d4fee1…`: [hle_fpslock.c:208](../../dm/host/hle_fpslock.c#L208): k_fb_got (a build no profile registers)
++
+ ## Translator rules keyed by a shader's code
+ 
+ - [Program.cs:266](../../dm/gfx/tools/dmsh_xlate/Program.cs#L266): Tears of the Kingdom 1.4.3 visibility counter (one vertex shader, exact code SHA-256 below) (**`game` → `host`**, kept: one shader in one game, already handled; a general lowering is a chain change (every game's shaders rebuilt) for no measured gain: revisit when a vertex shader with subgroup operations fails in another game: a general lowering of subgroup ballots in vertex shaders (subgroups of one invocation: ballots, votes, lane ids and counts, refusing shuffles that exchange data between lanes) would cover any shader that counts that way)

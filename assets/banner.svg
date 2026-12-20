@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="Breath of the Wild running natively on iPhone: mountains under a pale dawn">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#06141f"/><stop offset=".6" stop-color="#123a4a"/><stop offset="1" stop-color="#5fa7a0"/></linearGradient><linearGradient id="ink" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#f4fbf6"/><stop offset="1" stop-color="#9fe6d2"/></linearGradient><linearGradient id="fade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#06141f" stop-opacity=".92"/><stop offset=".45" stop-color="#06141f" stop-opacity=".55"/><stop offset=".72" stop-color="#06141f" stop-opacity="0"/></linearGradient><radialGradient id="glow"><stop offset="0" stop-color="#bff3e0" stop-opacity=".9"/><stop offset=".4" stop-color="#bff3e0" stop-opacity=".3"/><stop offset="1" stop-color="#bff3e0" stop-opacity="0"/></radialGradient><clipPath id="card"><rect width="1280" height="420" rx="24"/></clipPath></defs><g clip-path="url(#card)">
+<rect width="1280" height="420" fill="url(#sky)"/><circle cx="980" cy="250" r="320" fill="url(#glow)"/>
+<circle cx="517" cy="70" r="0.8" fill="#fff" opacity="0.40"/>
+<circle cx="476" cy="160" r="0.8" fill="#fff" opacity="0.45"/>
+<circle cx="26" cy="113" r="0.8" fill="#fff" opacity="0.60"/>
+<circle cx="1082" cy="126" r="0.8" fill="#fff" opacity="0.32"/>
+<circle cx="1061" cy="114" r="1.5" fill="#fff" opacity="0.36"/>
+<circle cx="115" cy="20" r="0.8" fill="#fff" opacity="0.49"/>
+<circle cx="374" cy="95" r="0.8" fill="#fff" opacity="0.53"/>
+<circle cx="1017" cy="139" r="0.8" fill="#fff" opacity="0.48"/>
+<circle cx="9" cy="35" r="1.1" fill="#fff" opacity="0.68"/>
+<circle cx="527" cy="179" r="1.5" fill="#fff" opacity="0.39"/>
+<circle cx="606" cy="12" r="1.5" fill="#fff" opacity="0.41"/>
+<circle cx="132" cy="127" r="0.8" fill="#fff" opacity="0.54"/>
+<circle cx="986" cy="100" r="1.5" fill="#fff" opacity="0.59"/>
+<circle cx="1148" cy="96" r="1.1" fill="#fff" opacity="0.49"/>
+<circle cx="123" cy="102" r="1.1" fill="#fff" opacity="0.41"/>
+<circle cx="80" cy="166" r="0.8" fill="#fff" opacity="0.55"/>
+<circle cx="742" cy="17" r="1.1" fill="#fff" opacity="0.27"/>
+<circle cx="807" cy="176" r="0.8" fill="#fff" opacity="0.35"/>
+<circle cx="62" cy="56" r="1.5" fill="#fff" opacity="0.33"/>
+<circle cx="617" cy="121" r="1.1" fill="#fff" opacity="0.50"/>
+<circle cx="349" cy="97" r="1.1" fill="#fff" opacity="0.26"/>
+<circle cx="657" cy="10" r="1.5" fill="#fff" opacity="0.64"/>
+<circle cx="419" cy="79" r="1.1" fill="#fff" opacity="0.54"/>
+<circle cx="853" cy="21" r="0.8" fill="#fff" opacity="0.26"/>
+<circle cx="308" cy="174" r="1.5" fill="#fff" opacity="0.29"/>
+<circle cx="273" cy="34" r="0.8" fill="#fff" opacity="0.56"/>
+<circle cx="331" cy="120" r="1.5" fill="#fff" opacity="0.63"/>
+<circle cx="687" cy="4" r="1.5" fill="#fff" opacity="0.38"/>
+<circle cx="4" cy="88" r="1.1" fill="#fff" opacity="0.67"/>
+<circle cx="829" cy="157" r="1.5" fill="#fff" opacity="0.54"/>
+<circle cx="767" cy="40" r="1.5" fill="#fff" opacity="0.57"/>
+<circle cx="1090" cy="178" r="0.8" fill="#fff" opacity="0.66"/>
+<circle cx="465" cy="130" r="0.8" fill="#fff" opacity="0.61"/>
+<circle cx="807" cy="142" r="1.1" fill="#fff" opacity="0.33"/>
+<circle cx="1278" cy="174" r="0.8" fill="#fff" opacity="0.22"/>
+<circle cx="131" cy="65" r="1.5" fill="#fff" opacity="0.51"/>
+<circle cx="578" cy="33" r="1.5" fill="#fff" opacity="0.29"/>
+<circle cx="1057" cy="67" r="1.5" fill="#fff" opacity="0.46"/>
+<circle cx="1173" cy="34" r="0.8" fill="#fff" opacity="0.59"/>
+<circle cx="986" cy="107" r="1.1" fill="#fff" opacity="0.30"/>
+<circle cx="367" cy="187" r="1.1" fill="#fff" opacity="0.63"/>
+<circle cx="449" cy="62" r="1.5" fill="#fff" opacity="0.34"/>
+<circle cx="597" cy="171" r="0.8" fill="#fff" opacity="0.54"/>
+<circle cx="866" cy="27" r="1.1" fill="#fff" opacity="0.69"/>
+<circle cx="450" cy="38" r="1.1" fill="#fff" opacity="0.28"/>
+<circle cx="295" cy="11" r="1.5" fill="#fff" opacity="0.57"/>
+<circle cx="839" cy="108" r="1.5" fill="#fff" opacity="0.68"/>
+<circle cx="401" cy="9" r="1.5" fill="#fff" opacity="0.52"/>
+<circle cx="1078" cy="161" r="0.8" fill="#fff" opacity="0.20"/>
+<circle cx="1110" cy="57" r="1.5" fill="#fff" opacity="0.41"/>
+<circle cx="1020" cy="21" r="1.1" fill="#fff" opacity="0.43"/>
+<circle cx="1098" cy="31" r="1.1" fill="#fff" opacity="0.32"/>
+<circle cx="322" cy="7" r="0.8" fill="#fff" opacity="0.59"/>
+<circle cx="530" cy="132" r="1.5" fill="#fff" opacity="0.44"/>
+<circle cx="985" cy="63" r="0.8" fill="#fff" opacity="0.66"/>
+<circle cx="960" cy="166" r="0.8" fill="#fff" opacity="0.50"/>
+<circle cx="883" cy="44" r="0.8" fill="#fff" opacity="0.27"/>
+<circle cx="1072" cy="19" r="1.1" fill="#fff" opacity="0.35"/>
+<circle cx="1047" cy="11" r="1.1" fill="#fff" opacity="0.63"/>
+<circle cx="1150" cy="14" r="0.8" fill="#fff" opacity="0.58"/>
+<path d="M0,420 L0,298 L77,286 L133,273 L210,202 L259,247 L316,202 L371,227 L448,262 L504,187 L589,285 L679,182 L742,223 L812,212 L889,243 L969,273 L1042,259 L1114,181 L1173,219 L1222,238 L1300,420 Z" fill="#1d4a55" opacity="0.75"/>
+<path d="M0,420 L0,297 L45,303 L108,274 L144,320 L203,316 L265,266 L319,337 L361,274 L399,274 L462,293 L524,295 L574,262 L619,261 L675,328 L736,313 L775,260 L829,336 L873,299 L924,296 L992,261 L1036,308 L1084,328 L1138,335 L1196,285 L1259,277 L1300,420 Z" fill="#123540" opacity="0.9"/>
+<path d="M0,420 L0,365 L32,360 L63,366 L102,354 L141,382 L175,355 L206,347 L243,380 L270,375 L320,364 L354,383 L384,349 L428,360 L474,382 L515,373 L545,353 L574,352 L621,376 L660,383 L698,378 L743,366 L793,364 L838,366 L877,362 L914,369 L956,359 L991,373 L1017,363 L1045,382 L1081,374 L1119,379 L1169,364 L1199,365 L1248,364 L1279,368 L1300,420 Z" fill="#0a2229" opacity="1"/>
+<rect x="1012" y="150" width="14" height="190" fill="#0d2a31"/><rect x="996" y="140" width="46" height="18" rx="3" fill="#0d2a31"/><circle cx="1019" cy="128" r="9" fill="#7fe0c6" opacity=".9"/>
+<rect width="1280" height="420" fill="url(#fade)"/>
+<text x="58" y="112" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="700" letter-spacing="6" fill="#7fe0c6">THE LEGEND OF ZELDA · NATIVE ON iPHONE</text>
+<text x="54" y="212" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="66" font-weight="800" letter-spacing="4" fill="url(#ink)">BREATH OF THE WILD</text>
+<rect x="62" y="258" width="203" height="34" rx="17" fill="#fff" fill-opacity=".09" stroke="#7fe0c6" stroke-opacity=".55"/><text x="163.5" y="280" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="600" fill="#fff">ARM64, no emulation</text>
+<rect x="277" y="258" width="100" height="34" rx="17" fill="#fff" fill-opacity=".09" stroke="#7fe0c6" stroke-opacity=".55"/><text x="327.0" y="280" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="600" fill="#fff">Metal 4</text>
+<rect x="389" y="258" width="91" height="34" rx="17" fill="#fff" fill-opacity=".09" stroke="#7fe0c6" stroke-opacity=".55"/><text x="434.5" y="280" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="600" fill="#fff">30 FPS</text>
+<rect x="492" y="258" width="126" height="34" rx="17" fill="#fff" fill-opacity=".09" stroke="#7fe0c6" stroke-opacity=".55"/><text x="555.0" y="280" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="600" fill="#fff">196 cheats</text>
+</g></svg>
