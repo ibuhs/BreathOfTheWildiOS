@@ -1,0 +1,146 @@
+diff --git a/dm/games/01007EF00011E000/cheats_1.9.0.tsv b/dm/games/01007EF00011E000/cheats_1.9.0.tsv
+new file mode 100644
+index 00000000..6fb07309
+--- /dev/null
++++ b/dm/games/01007EF00011E000/cheats_1.9.0.tsv
+@@ -0,0 +1,38 @@
++# Breath of the Wild 1.9.0 (v1114112, main CD57B23FA4BBAD65): the cheats that change code (dm/tools/cheat_sites.py). Found from the public 1.9.0 lists
++# (Switch1-cheats, nx-cheats-db) and by matching our 1.6.0 list; every place was read in this main first. Address, the game's word, switch, cheat, code
++006b0d24	71000508	22	Infinite Horse Boosts	71000108
++00b0a55c	d103c3ff	24	Unlimited Amiibo Use	52800000 d65f03c0
++00b3cbf0	1e3e1000	19	No Cooldown: Stasis	1e37f000
++00b3cca8	1e3e1000	21	Stasis Lasts Until D-Pad Down	1e37f000
++00b3cca8	1e3e1000	20	Stasis Lasts Until D-Pad Down	1e2703e0
++00b882f0	bd40d260	3	Unfreezable	1e2703e0
++00b95424	b9401fa9	26	Weapons Never Break	- b9401fa9 b9400671 11000631 35000051 2a1f03e9 pop
++00b9542c	4b090108	12	One-Hit Kills (hold right stick in)	- b9400671 11000631 34000051 2a0803e9 pop 4b090108
++00c6c8d8	b91f9408	13	Level 3 Sword Spin Always	b91f9409
++00c973e8	51000529	15	Infinite Revali's Gale	52800049
++00c99188	1e203949	11	Fast Swim (hold X)	1e202949
++00cc4e70	b90002b9	0	Infinite Health	d503201f
++00cc7174	b9000013	0	Infinite Health	d503201f
++00cc7430	bd00a668	1	Infinite Stamina	d503201f
++00cd5a80	94211d5a	14	Mipha's Grace Instant Recharge	b91e1e7f
++00cda74c	12000008	6	Zora Armor Skills Always	52800028
++00cda75c	12000008	6	Zora Armor Skills Always	52800028
++00cdde34	71000508	16	Infinite Urbosa's Fury	52800068
++00cde004	51000508	17	Infinite Daruk's Protection	52800068
++00ce033c	bd608400	5	No Hot or Cold Weather	- 52878011 72a8c391 1e270220 pop
++00ce0344	bd608800	5	No Hot or Cold Weather	- 52878011 72b8c391 1e270220 pop
++00ce9b60	14000002	4	Fireproof	d503201f
++00ce9d48	b9603e68	2	Thunderproof	52800048
++00d939c0	4b160128	25	Arrows Never Run Out	51000128
++00d97958	51000508	28	Dropping Uses No Items	51000108
++00d97c84	6b160108	27	Using and Eating Uses No Items	6b1f0108
++00da0300	b94022c8	29	Picked Up Items Become 999	52807ce8
++00e10794	bd403a81	23	Master Cycle Uses No Fuel	- 52a88f51 b9003a91 1e270221 pop
++00e70e60	52a7f008	18	No Cooldown: Bomb Runes	52a85908
++012a94c8	bd411a60	7	Moon Jump: Low Gravity (hold X)	1e3c1000
++012a9558	bd410660	10	Speed Boost x8 (hold left stick in)	1e241000
++012a9558	bd410660	9	Run Speed x4 (hold B)	1e221000
++012a9558	bd410660	8	Run Speed x2 (hold B)	1e201000
++0151e044	1e213883	11	Fast Swim (hold X)	1e212883
++0151e05c	1e293984	11	Fast Swim (hold X)	1e292984
++0151e13c	1e223822	11	Fast Swim (hold X)	1e222822
+diff --git a/dm/games/01007EF00011E000/patches.py b/dm/games/01007EF00011E000/patches.py
+index 5bac2b54..b03a3b2b 100644
+--- a/dm/games/01007EF00011E000/patches.py
++++ b/dm/games/01007EF00011E000/patches.py
+@@ -760,3 +760,8 @@ BINDING = [
+      'why': 'the two sampler builders\' bias loads before nvnSamplerBuilderSetLodBias', 'checked': 'both loads and the slot loads after them in main cd57b23f… (radare2, 2026-11-28); not run',
+      'kept': 'two sites in a build that may not be updated (1.9.0)'},
+ ]
++
++# ---- The player's cheats of 1.9.0 (v1114112) as switches in the game's code (dm/tools/cheat_sites.py); the cheat file packed with --mods turns them on ----
++from pathlib import Path
++import cheat_sites
++STUBS = {'cd57b23fa4bbad65803d9788c01821ee': cheat_sites.stubs(Path(__file__).with_name('cheats_1.9.0.tsv'), 0x1e9c000, frame_step=True)}
+diff --git a/dm/tools/cheat_sites.py b/dm/tools/cheat_sites.py
+new file mode 100644
+index 00000000..06e9c891
+--- /dev/null
++++ b/dm/tools/cheat_sites.py
+@@ -0,0 +1,83 @@
++# A cheat list's changes to a game's code as switches in that code. An iPhone cannot write into an app's signed code, so each instruction a cheat replaces becomes a branch to a stub
++# that reads the cheat's word on the switch page (ctx.cheat_switches, patch_nso.py): 0 runs the game's own instruction, anything else the cheat's. The game's cheat file writes 1 to
++# the words and the host clears them again when a cheat is off or its button is let go, so nothing has to be restored and nothing changes unless the player turns a cheat on.
++# A game's patches.py: STUBS = {build: cheat_sites.stubs(Path(__file__).with_name('cheats_<version>.tsv'), page)}. The table's rows: address, the game's word, switch number,
++# cheat, code; '#' starts a comment. The code is one word or several, separated by spaces: hex = an instruction as it is, b:/bl: = a branch to that address, adrp:N: = adrp xN.
++# It runs with the game's registers; code that starts with '-' still has x16 / x17 saved and may use them, 'pop' gives them back (it must, before it ends). It then goes on after the
++# replaced instruction unless its last word is ret or b:. Of several cheats at one place the first row that is on runs. No stub changes the flags or any register by itself
++import struct
++from nso_asm import ADRP, B, BL, CBNZW, LDP_POST, STP_PRE
++
++FIRST = 0x400                          # the first switch's word on the page: past the frame step's words and the games' own switches
++POP = LDP_POST(16, 17, 31, 16)
++RET = 0xd65f03c0
++
++
++def sext(v, bits): return v - (1 << bits) if v >> (bits - 1) else v
++
++
++def moved(w, frm):   # the game's word at frm as code that does the same anywhere: (length, at -> words)
++    if w & 0x7c000000 == 0x14000000:                                                     # b, bl
++        to = frm + 4 * sext(w & 0x3ffffff, 26); return 1, lambda at: [(BL if w >> 31 else B)(at, to)]
++    if w & 0xff000010 == 0x54000000 or w & 0x7e000000 == 0x34000000:                     # b.cond, cbz / cbnz: taken: +8, else over the branch
++        to = frm + 4 * sext(w >> 5 & 0x7ffff, 19); near = w & ~(0x7ffff << 5) | 2 << 5
++        return 3, lambda at: [near, B(at + 4, at + 12), B(at + 8, to)]
++    if w & 0x7e000000 == 0x36000000:                                                     # tbz / tbnz
++        to = frm + 4 * sext(w >> 5 & 0x3fff, 14); near = w & ~(0x3fff << 5) | 2 << 5
++        return 3, lambda at: [near, B(at + 4, at + 12), B(at + 8, to)]
++    if w & 0x9f000000 == 0x90000000:                                                     # adrp
++        to = (frm & ~0xfff) + (sext((w >> 5 & 0x7ffff) << 2 | w >> 29 & 3, 21) << 12); return 1, lambda at: [ADRP(w & 31, at, to)]
++    assert w & 0x9f000000 != 0x10000000 and w & 0x3b000000 != 0x18000000, f'cheat site {frm:#x}: {w:08x} reads by its own address'
++    return 1, lambda at: [w]
++
++
++def body(code, site):   # a row's code: (length, at -> words)
++    t = code.split(); raw = t[0] == '-'; t = t[1:] if raw else t
++    assert not raw or 'pop' in t, f'cheat site {site:#x}: x16 and x17 stay changed'
++    ends = t and (t[-1].startswith('b:') or t[-1].lower() == f'{RET:08x}')
++    def gen(at):
++        out = [] if raw else [POP]
++        for x in t:
++            here, k = at + 4 * len(out), x.split(':')
++            out.append(POP if x == 'pop' else B(here, int(k[1], 16)) if k[0] == 'b' else BL(here, int(k[1], 16)) if k[0] == 'bl' else ADRP(int(k[1]), here, int(k[2], 16)) if k[0] == 'adrp'
++                       else int(x, 16))
++        if not ends: out.append(B(at + 4 * len(out), site + 4))
++        return out
++    return (not raw) + len(t) + (not ends), gen
++
++
++def table(path):
++    sites, count = {}, 0
++    for line in open(path, encoding='utf-8'):
++        if not line.strip() or line[0] == '#': continue
++        at, orig, slot, name, code = line.rstrip('\n').split('\t')
++        at, orig, slot = int(at, 16), int(orig, 16), int(slot); count = max(count, slot + 1)
++        s = sites.setdefault(at, (orig, [])); assert s[0] == orig, f'cheat site {at:#x}: two original words'
++        s[1].append((slot, name, code))
++    return sites, count
++
++
++def build(ctx, sites, count, page):
++    for at, (orig, rows) in sorted(sites.items()):
++        ctx.site(at, struct.pack('<I', orig).hex())
++        start = ctx.here(); n, own = moved(orig, at); default = start + 4 * (2 + 2 * len(rows)); pos = default + 4 * (1 + n + 1); out = []
++        for slot, name, code in rows:
++            size, gen = body(code, at); w = gen(pos); assert len(w) == size; out.append((pos, w)); pos += 4 * size
++        ctx.emit(STP_PRE(16, 17, 31, -16)); ctx.emit(ADRP(16, ctx.here(), ctx.state))
++        for (slot, name, code), (to, _) in zip(rows, out):
++            ctx.emit(0xb9400211 | (FIRST // 4 + slot) << 10)             # ldr w17,[x16,#the switch]
++            ctx.emit(CBNZW(17, ctx.here(), to))
++        assert ctx.here() == default
++        for w in (POP, *own(default + 4)): ctx.emit(w)
++        ctx.emit(B(ctx.here(), at + 4))
++        for to, words in out:
++            assert ctx.here() == to
++            for w in words: ctx.emit(w)
++        ctx.put(at, [B(at, start)], f'cheat switch: {", ".join(r[1] for r in rows)} (off: the game\'s own instruction)')
++    ctx.cheat_switches(FIRST, count, page)
++
++
++def stubs(path, page, frame_step=False):   # the STUBS function of a build: page = its switch page, the address the cheat file writes to; frame_step: the build has a FRAME_STEP,
++    def cheats(ctx): build(ctx, *table(path), page)   # whose state page holds the switches already (Age of Calamity)
++    if not frame_step: cheats.switches = True    # a main without a frame step gets a switch page for them (patch_nso.py SW_WANT)
++    return cheats

@@ -1,36 +1,51 @@
 # The cheats
 
-196 cheats for Breath of the Wild **1.6.0** (program build ID `8E9978D50BDD20B4`), in the in-game menu › **Cheats**. All are off when the app is first opened.
+157 cheats for Breath of the Wild **1.9.0** (program build ID `CD57B23FA4BBAD65`), in the in-game menu › **Cheats**. All are off when the app is first opened.
 
-- **⚙️** marks the 29 cheats that change the game's code. They are built into the app before it is signed (see [FIXES.md](FIXES.md#1-code-cheats-in-a-signed-app)), so they work on an iPhone.
+- **⚙️** marks the 32 cheats that change the game's code. They are built into the app before it is signed (see [FIXES.md](FIXES.md#1-code-cheats-in-a-signed-app)), so they work on an iPhone.
 - The others change only the game's data, as they do on a console.
 - A group named "one at a time" holds cheats that write the same value: two of them on at once undo each other.
 - **Hold** in a name means the cheat works while you hold those buttons.
 - Cheats that change your save's values wait until a save is loaded.
 
+> [!WARNING]
+> Rupees, hearts, stamina, carrying slots and changes to your gear stay in your save once you save. Keep a save from before. With **Moon Jump: Low Gravity**, letting go of X high up can kill Link.
+
 ### Player
 
-**Infinite Health** ⚙️, Keep 30 Hearts (by value), Max Hearts (30), **Infinite Stamina** ⚙️, Max Stamina (3 wheels, by value), **Perfect Stealth (enemies do not see you)** ⚙️, **Thunderproof** ⚙️, **Unfreezable** ⚙️, **Fireproof** ⚙️, **No Hot or Cold Weather** ⚙️, **Zora Armor Skills Always** ⚙️
+**Infinite Health** ⚙️, **Infinite Stamina** ⚙️, **Thunderproof** ⚙️, **Unfreezable** ⚙️, **Fireproof** ⚙️, **No Hot or Cold Weather** ⚙️, **Zora Armor Skills Always** ⚙️
 
-### Movement (one jump and one speed at a time)
+### Movement
 
-Moon Jump (hold X), Moon Jump (hold B), Moon Jump (R + B, other method), Run Speed x4 (hold B), Run Speed x2 (hold B), Run Speed x4 (always), Run Speed Back to x1, **Speed Boost (hold left stick)** ⚙️, **Gravity Control (A + X)** ⚙️
+**Moon Jump: Low Gravity (hold X)** ⚙️, **Gravity Control (A + X)** ⚙️, **Run Speed x2 (hold B)** ⚙️, **Run Speed x4 (hold B)** ⚙️, **Speed Boost x8 (hold left stick in)** ⚙️, **Run Speed x2 (always)** ⚙️, **Run Speed x4 (always)** ⚙️, **Fast Swim (hold X)** ⚙️
 
 ### Combat and Champions
 
-**Level 3 Sword Spin Always** ⚙️, **Pull the Master Sword With Any Hearts** ⚙️, Recharge Master Sword (L + R + A), **Mipha's Grace Instant Recharge** ⚙️, **Infinite Revali's Gale** ⚙️, **Infinite Urbosa's Fury** ⚙️, **Infinite Daruk's Protection** ⚙️, 99 Uses of Every Champion Power (by value)
+**One-Hit Kills (hold right stick in)** ⚙️, **Level 3 Sword Spin Always** ⚙️, **Mipha's Grace Instant Recharge** ⚙️, **Infinite Revali's Gale** ⚙️, **Infinite Urbosa's Fury** ⚙️, **Infinite Daruk's Protection** ⚙️
 
 ### Runes, Horse and Master Cycle
 
-**No Cooldown: Bomb Runes** ⚙️, **No Cooldown: Stasis** ⚙️, **Stasis Lasts Until D-Pad Down** ⚙️, **Infinite Horse Boosts** ⚙️, **Master Cycle Uses No Fuel** ⚙️, **Master Cycle Always Full** ⚙️, **Unlimited Amiibo Use** ⚙️
+**No Cooldown: Bomb Runes** ⚙️, **No Cooldown: Stasis** ⚙️, **Stasis Lasts Until D-Pad Down** ⚙️, **Infinite Horse Boosts** ⚙️, **Master Cycle Uses No Fuel** ⚙️, **Unlimited Amiibo Use** ⚙️
 
 ### Items
 
-999999 Rupees, **Arrows Never Run Out** ⚙️, Arrows to 999 (open the equipment menu), **Eating Uses No Meal (not single-item meals)** ⚙️, **Selling and Holding Uses No Items** ⚙️, Highlighted Item x999 (close and open the menu), Highlighted Item x300 (close and open the menu), **Weapons Never Break** ⚙️, Current Weapon Never Breaks (by value), Current Bow Never Breaks (by value), Current Shield Never Breaks (by value)
+**Arrows Never Run Out** ⚙️, **Weapons Never Break** ⚙️, **Using and Eating Uses No Items** ⚙️, **Dropping Uses No Items** ⚙️, **Picked Up Items Become 999** ⚙️
+
+### Hearts, Rupees and Carrying Slots (stay in your save)
+
+999999 Rupees, 30 Hearts, Three Full Stamina Wheels, All Weapon Slots (20), All Bow Slots (14), All Shield Slots (20)
+
+### Highlighted Item (close and open the menu to see it)
+
+Highlighted Item x999, Highlighted Item x300
+
+### Items (by value: open the equipment menu once)
+
+Arrows to 999 (open the equipment menu), Current Weapon Never Breaks (by value), Current Bow Never Breaks (by value), Current Shield Never Breaks (by value)
 
 ### Equipped Gear: Bonuses
 
-Current Weapon: Attack +999, Current Bow: Attack +999, Current Shield: Guard +999, Current Bow: Quick Shot, Current Bow: Quick Shot and Attack Up, Current Bow: Five Shots, Attack +5
+Current Weapon: Attack +999, Current Bow: Attack +999, Current Shield: Guard +999, Current Bow: Quick Shot, Current Bow: Quick Shot and Attack Up, Current Bow: Five Shots and Attack +5
 
 ### Change the Current Bow or Shield (one at a time)
 
@@ -48,34 +63,30 @@ Current Weapon to 999 Hearts (use the D-pad), Current Weapon to 999 Stamina (use
 
 Current Weapon to Beedle, Current Weapon to Branli, Current Weapon to Hestu in Korok Forest, Current Weapon to Lord of the Mountain, Current Weapon to Smotherwing Butterfly, Current Weapon to Sidon, Current Weapon to Mountain Buck, Current Weapon to Sand Seal1, Current Weapon to Stalhorse, Current Weapon to Blupee1, Current Weapon to Epona, Current Weapon to Wolf Link, Current Weapon to Iron Box, Current Weapon to Korok, Current Weapon to Kilton, Current Weapon to Jini, Current Weapon to Mipha's Diary, Current Weapon to Treasure Chest, Current Weapon to Master Cycle Zero
 
-### World and Picture
-
-**Freeze Time of Day** ⚙️, **60 FPS (heavy; films keep their speed)** ⚙️, Field of View: Default (50 degrees), Field of View: Wide (57 degrees), View Now: Main 50 degrees, View Now: Bow 30 degrees, View Now: 57 degrees, Resolution: Back to Automatic, Handheld Resolution 50% (360p), Handheld Resolution 67% (480p), Handheld Resolution 75% (540p), Handheld Resolution 85% (612p), Handheld Resolution 90% (648p), Handheld Resolution 95% (684p), Handheld Resolution 100% (720p), Docked Resolution 80% (720p), Docked Resolution 90% (810p), Docked Resolution 100% (900p), Docked Resolution 112% (1008p), Docked Resolution 120% (1080p), Docked Resolution 1080p (other method)
-
-### Colors
-
-Contrast 50%, Contrast 75%, Default Contrast 99%, Contrast 100%, Contrast 125%, Contrast 150%, Contrast 175%, Contrast 200%, Saturation 50%, Saturation 75%, Saturation 100%, Default Saturation 117%, Saturation 125%, Saturation 150%, Saturation 175%, Saturation 200%
-
-
 ## How they were checked
 
-Every cheat's place in the game's program was read before it went in: a cheat whose instruction or pointer did not match 1.6.0 was left out.
+- **The code cheats:** each instruction was read in the 1.9.0 program before it went in. An ARM64 emulator then ran every switch, off and on: off, the result is the game's own; on, it is the cheat's. 480 checks, none failed.
+- **The data cheats:** the 1.6.0 list's places were found again in 1.9.0. The current weapon and bow were confirmed in the running game. The current shield and the arrows sit in the same row and moved by the same amount, but were not confirmed there.
 
-On a Mac, with the same engine and the same rewritten code:
+Seen working in play, on a Mac with the same engine and the same rewritten code:
 
-With a save played on the phone and 41 cheats on from launch, the game loaded the save without a crash and ran at 30 FPS. Checked in play:
+- **999999 Rupees**, **All Weapon Slots (20)** and **Current Weapon: Attack +999**: shown in the inventory
+- **30 Hearts** and **Three Full Stamina Wheels**: shown on screen
+- all five were still there after saving, closing the game and loading that save with every cheat off
+- **Run Speed x2** and **x4**: 11 and 24 meters in a second of running, against 5.6 without
+- **Moon Jump: Low Gravity (hold X)**: Link rose about 30 meters in a second and a half
 
-- **Infinite Health**: a Bokoblin's hits took no hearts
-- **Max Hearts (30)** and **999999 Rupees**: shown in the menu
-- **Attack Up +999** on the Ancient Bladesaw: shown in the inventory
-- **Moon Jump (hold X)**: Link rose above the treetops of the plateau
-- **Run Speed x4 (hold B)**: Link crossed a clearing in about two seconds
-
-The other cheats were checked to load and run without a crash, but not each one in play. If one does nothing, open an issue.
+The others load without an error but were not each tried in play. If one does nothing, open an issue.
 
 ## Left out
 
-- The ZL + X and ZL + B versions of some cheats, which need an extra "master code" turned on first. The same cheats are here in their plain form.
+These were in the 1.6.0 list. Their places in 1.9.0 were not found, or not looked for:
+
+- resolution, field of view, contrast and saturation
+- 60 FPS: not needed, this build runs at 60
+- Perfect Stealth, Pull the Master Sword With Any Hearts, Recharge Master Sword, Freeze Time of Day
+
+The [1.6.0 version of this port](https://github.com/ibuhs/BreathOfTheWildiOS/tree/f0d9684) has them.
 
 ## Sources
 
